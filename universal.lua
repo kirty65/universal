@@ -78,15 +78,15 @@ local Cfg = {
     AimActivation = "Hold key",       -- "Hold key" | "Toggle key" | "Always"
     AimTeamCheck = true,
     AimTargetNPCs = true,
-    AimWallCheck = false,
+    AimWallCheck = true,             -- playsafe default: skip targets behind cover
     AimShowFOV = true,
     AimTargetMode = "FOV",            -- "FOV" | "Distance"
     AimTargetPart = "Head",           -- "Head" | "Body" | "HumanoidRootPart"
-    AimFOV = 160,
-    AimMaxDistance = 500,
-    AimSmoothness = 8,
+    AimFOV = 70,                      -- playsafe but sticky: low FOV, fast smooth
+    AimMaxDistance = 400,
+    AimSmoothness = 4,
     AimMethod = "Camera CFrame",      -- "Camera CFrame" | "Mouse move"
-    -- Magic Bullet
+    -- Magic Bullet (garapan mode default)
     MBEnabled = false,
     MBActivation = "Hold key",        -- "Hold key" | "Toggle key" | "Always"
     MBTeamCheck = true,
@@ -95,17 +95,17 @@ local Cfg = {
     MBShowFOV = true,
     MBTargetMode = "FOV",             -- "FOV" | "Distance"
     MBTargetPart = "Head",            -- "Head" | "Body" | "HumanoidRootPart"
-    MBFOV = 160,
-    MBMaxDistance = 500,
+    MBFOV = 240,
+    MBMaxDistance = 1200,
     MBLead = true,
     MBLeadScale = 100,
-    MBBulletSpeed = 600,
+    MBBulletSpeed = 900,
     MBSilentAim = true,
     MBMagicBullet = true,
     MBRemoteMode = "Smart",              -- "Smart" | "Weapon names" | "All remotes"
     MBRewriteInstances = true,
     MBBulletTrack = true,
-    MBTrackRadius = 400,
+    MBTrackRadius = 800,
 }
 
 local WHITE = Color3.fromRGB(255, 255, 255)
@@ -219,7 +219,7 @@ AimMain:AddDropdown("Aim_Activation", {
 end)
 AimMain:AddToggle("Aim_TeamCheck", { Text = "Team check", Default = true }):OnChanged(function(v) Cfg.AimTeamCheck = v == true end)
 AimMain:AddToggle("Aim_NPCs", { Text = "Target NPCs", Default = true }):OnChanged(function(v) Cfg.AimTargetNPCs = v == true end)
-AimMain:AddToggle("Aim_WallCheck", { Text = "Wall check", Default = false }):OnChanged(function(v) Cfg.AimWallCheck = v == true end)
+AimMain:AddToggle("Aim_WallCheck", { Text = "Wall check", Default = true }):OnChanged(function(v) Cfg.AimWallCheck = v == true end)
 AimMain:AddToggle("Aim_FOVCircle", { Text = "Show FOV circle", Default = true }):OnChanged(function(v) Cfg.AimShowFOV = v == true end)
 
 AimTarget:AddDropdown("Aim_TargetMode", {
@@ -232,10 +232,10 @@ AimTarget:AddDropdown("Aim_TargetPart", {
     Values = { "Head", "Body", "HumanoidRootPart" },
     Default = "Head",
 }):OnChanged(function(v) Cfg.AimTargetPart = tostring(v) end)
-AimTarget:AddSlider("Aim_FOV", { Text = "FOV radius", Default = 160, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
-    :OnChanged(function(v) Cfg.AimFOV = tonumber(v) or 160 end)
-AimTarget:AddSlider("Aim_MaxDistance", { Text = "Max distance", Default = 500, Min = 10, Max = 3000, Rounding = 0, Suffix = " studs" })
-    :OnChanged(function(v) Cfg.AimMaxDistance = tonumber(v) or 500 end)
+AimTarget:AddSlider("Aim_FOV", { Text = "FOV radius", Default = 70, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
+    :OnChanged(function(v) Cfg.AimFOV = tonumber(v) or 70 end)
+AimTarget:AddSlider("Aim_MaxDistance", { Text = "Max distance", Default = 400, Min = 10, Max = 3000, Rounding = 0, Suffix = " studs" })
+    :OnChanged(function(v) Cfg.AimMaxDistance = tonumber(v) or 400 end)
 
 AimExtras:AddDropdown("Aim_Method", {
     Text = "Aim method",
@@ -247,8 +247,8 @@ AimExtras:AddDropdown("Aim_Method", {
         Library:Notify({ Title = "Aimbot", Description = "mousemoverel not found in this executor. Camera CFrame still works." })
     end
 end)
-AimExtras:AddSlider("Aim_Smooth", { Text = "Smoothness", Default = 8, Min = 1, Max = 100, Rounding = 0 })
-    :OnChanged(function(v) Cfg.AimSmoothness = tonumber(v) or 8 end)
+AimExtras:AddSlider("Aim_Smooth", { Text = "Smoothness", Default = 4, Min = 1, Max = 100, Rounding = 0 })
+    :OnChanged(function(v) Cfg.AimSmoothness = tonumber(v) or 4 end)
 -- Magic Bullet tab -----------------------------------------------------------------------------------------------------
 local mbHoldingKey = false
 local mbToggledOn = false
@@ -290,8 +290,8 @@ MBLayer:AddToggle("MB_RewriteInstances", { Text = "Retarget character instances"
     :OnChanged(function(v) Cfg.MBRewriteInstances = v == true end)
 MBLayer:AddToggle("MB_BulletTrack", { Text = "Bullet track (steer projectiles)", Default = true })
     :OnChanged(function(v) Cfg.MBBulletTrack = v == true end)
-MBLayer:AddSlider("MB_TrackRadius", { Text = "Track radius", Default = 400, Min = 50, Max = 2000, Rounding = 0, Suffix = " studs" })
-    :OnChanged(function(v) Cfg.MBTrackRadius = tonumber(v) or 400 end)
+MBLayer:AddSlider("MB_TrackRadius", { Text = "Track radius", Default = 800, Min = 50, Max = 2000, Rounding = 0, Suffix = " studs" })
+    :OnChanged(function(v) Cfg.MBTrackRadius = tonumber(v) or 800 end)
 
 MBTarget:AddDropdown("MB_TargetMode", {
     Text = "Target mode",
@@ -303,15 +303,95 @@ MBTarget:AddDropdown("MB_TargetPart", {
     Values = { "Head", "Body", "HumanoidRootPart" },
     Default = "Head",
 }):OnChanged(function(v) Cfg.MBTargetPart = tostring(v) end)
-MBTarget:AddSlider("MB_FOV", { Text = "FOV radius", Default = 160, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
-    :OnChanged(function(v) Cfg.MBFOV = tonumber(v) or 160 end)
-MBTarget:AddSlider("MB_MaxDistance", { Text = "Max distance", Default = 500, Min = 10, Max = 3000, Rounding = 0, Suffix = " studs" })
-    :OnChanged(function(v) Cfg.MBMaxDistance = tonumber(v) or 500 end)
+MBTarget:AddSlider("MB_FOV", { Text = "FOV radius", Default = 240, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
+    :OnChanged(function(v) Cfg.MBFOV = tonumber(v) or 240 end)
+MBTarget:AddSlider("MB_MaxDistance", { Text = "Max distance", Default = 1200, Min = 10, Max = 3000, Rounding = 0, Suffix = " studs" })
+    :OnChanged(function(v) Cfg.MBMaxDistance = tonumber(v) or 1200 end)
 MBTarget:AddToggle("MB_Lead", { Text = "Lead prediction", Default = true }):OnChanged(function(v) Cfg.MBLead = v == true end)
 MBTarget:AddSlider("MB_LeadScale", { Text = "Lead amount", Default = 100, Min = 0, Max = 200, Rounding = 0, Suffix = " %" })
     :OnChanged(function(v) Cfg.MBLeadScale = tonumber(v) or 100 end)
-MBTarget:AddSlider("MB_Speed", { Text = "Projectile speed", Default = 600, Min = 50, Max = 3000, Rounding = 0, Suffix = " studs/s" })
-    :OnChanged(function(v) Cfg.MBBulletSpeed = math.clamp(tonumber(v) or 600, 50, 3000) end)
+MBTarget:AddSlider("MB_Speed", { Text = "Projectile speed", Default = 900, Min = 50, Max = 3000, Rounding = 0, Suffix = " studs/s" })
+    :OnChanged(function(v) Cfg.MBBulletSpeed = math.clamp(tonumber(v) or 900, 50, 3000) end)
+
+-- Save / load settings -------------------------------------------------------------------------------------------------
+local CONFIG_FILE = "universal_settings.json"
+local ConfigService = game:GetService("HttpService")
+
+local function collectSettings()
+    local data = {}
+    for key, el in pairs(Library.Options) do
+        local ok, v = pcall(function() return el.Value end)
+        if ok and v ~= nil then
+            local tv = typeof(v)
+            if tv == "EnumItem" then
+                data[key] = v.Name
+            elseif type(v) == "boolean" or type(v) == "number" or type(v) == "string" then
+                data[key] = v
+            end
+        end
+    end
+    return data
+end
+
+local function applySettings(data)
+    local applied = 0
+    for key, v in pairs(data) do
+        local el = Library.Options[key]
+        if el and type(el.SetValue) == "function" then
+            local ok = pcall(el.SetValue, el, v)
+            if ok then applied += 1 end
+        end
+    end
+    return applied
+end
+
+local ConfigBox = AimTab:AddGroupbox({ Name = "Config", Side = "Left" })
+ConfigBox:AddButton({ Text = "Save settings", Func = function()
+    local ok, res = pcall(function()
+        local payload = ConfigService:JSONEncode({ version = 1, settings = collectSettings() })
+        if type(writefile) == "function" then
+            writefile(CONFIG_FILE, payload)
+            return "file (" .. CONFIG_FILE .. ")"
+        end
+        if type(setclipboard) == "function" then
+            setclipboard(payload)
+            return "clipboard"
+        end
+        error("no writefile or setclipboard in this executor")
+    end)
+    if ok then
+        Library:Notify({ Title = "Settings", Description = "Saved to " .. tostring(res) })
+    else
+        Library:Notify({ Title = "Settings", Description = "Save failed: " .. tostring(res) })
+    end
+end })
+ConfigBox:AddButton({ Text = "Load settings", Func = function()
+    local ok, res = pcall(function()
+        local payload
+        if type(readfile) == "function" then
+            local okR, r = pcall(readfile, CONFIG_FILE)
+            if okR and type(r) == "string" and #r > 0 then payload = r end
+        end
+        if not payload and type(getclipboard) == "function" then
+            local okC, c = pcall(getclipboard)
+            if okC and type(c) == "string" and string.sub(string.gsub(c, "^%s+", ""), 1, 1) == "{" then
+                payload = c
+            end
+        end
+        if not payload then
+            error("no saved settings found (" .. CONFIG_FILE .. ")")
+        end
+        local decoded = ConfigService:JSONDecode(payload)
+        local data = (type(decoded) == "table" and decoded.settings) or decoded
+        if type(data) ~= "table" then error("bad config format") end
+        return applySettings(data)
+    end)
+    if ok then
+        Library:Notify({ Title = "Settings", Description = "Loaded " .. tostring(res) .. " options" })
+    else
+        Library:Notify({ Title = "Settings", Description = "Load failed: " .. tostring(res) })
+    end
+end })
 
 local function mbBindKeyName()
     local v = mbKeyPicker.Value
