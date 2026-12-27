@@ -758,6 +758,8 @@ end
 local TEAM_ATTRS = {
     "Team", "TeamId", "TeamName", "TeamColor", "TeamColorName",
     "Side", "Faction", "Allegiance",
+    "team", "teamId", "teamName", "teamColor", "team_color",
+    "team_side", "TeamSide",
 }
 local TEAM_VALUE_NAMES = {
     Team = true, TeamId = true, TeamName = true, TeamColor = true,
@@ -795,63 +797,122 @@ local function scanTeamValues(root)
     return nil, nil
 end
 
-local function readTeam(plr, char)
-    local team = plr.Team
-    if team ~= nil then
-        return "Team", team
+local GENERIC_TEAM_VALUES = {
+    ["none"] = true, ["neutral"] = true, ["ffa"] = true, ["free"] = true,
+    ["unknown"] = true, ["nil"] = true, ["null"] = true, [""] = true,
+}
+
+-- Collect every usable team token for a player: Player.Team (name + color),
+-- TeamColor (non-default), team attributes on Player/Character, and team-named
+-- ValueBase objects directly under Player/Character or one Folder/Configuration
+-- deep. Tokens are normalised to lowercase strings and matched by overlap, so
+-- a mismatch in which source each player exposes no longer causes a miss.
+local function collectTeamTokens(plr, char)
+    local tokens = {}
+    local function addToken(raw)
+        if raw == nil or raw == false then return end
+        local tv = typeof(raw)
+        if tv == "EnumItem" then
+            raw = raw.Name
+        elseif tv == "Instance" then
+            raw = raw.Name
+        elseif tv == "Color3" then
+            raw = "color:" .. tostring(math.floor(raw.R * 255 + 0.5)) .. "," .. tostring(math.floor(raw.G * 255 + 0.5)) .. "," .. tostring(math.floor(raw.B * 255 + 0.5))
+        elseif tv == "BrickColor" then
+            raw = raw.Name
+        end
+        if type(raw) == "number" then
+            if raw == 0 then return end
+            raw = tostring(raw)
+        elseif type(raw) == "string" then
+            raw = string.lower(raw)
+            if GENERIC_TEAM_VALUES[raw] or raw == "0" then return end
+        else
+            return
+        end
+        tokens[raw] = true
+    end
+    local function addTeamObject(team)
+        if team == nil then return end
+        local okName, tname = pcall(function() return team.Name end)
+        if okName and type(tname) == "string" and not GENERIC_TEAM_VALUES[string.lower(tname)] then
+            tokens[string.lower(tname)] = true
+        end
+        local okColor, tc = pcall(function() return team.TeamColor end)
+        if okColor and tc ~= nil then
+            local okCN, cname = pcall(function() return tc.Name end)
+            if okCN and cname and not DEFAULT_TEAM_COLORS[cname] then addToken(cname) end
+            local okC, col = pcall(function() return tc.Color end)
+            if okC then addToken(col) end
+        end
+    end
+
+    addTeamObject(plr.Team)
+    local tc = plr.TeamColor
+    if tc ~= nil and not DEFAULT_TEAM_COLORS[tc.Name] then
+        addToken(tc.Name)
+        pcall(function() addToken(tc.Color) end)
     end
     for _, a in ipairs(TEAM_ATTRS) do
-        local v = plr:GetAttribute(a)
-        if v ~= nil and v ~= false then return "Attr:" .. a, v end
+        addToken(plr:GetAttribute(a))
     end
     if char then
         for _, a in ipairs(TEAM_ATTRS) do
-            local v = char:GetAttribute(a)
-            if v ~= nil and v ~= false then return "Attr:" .. a, v end
+            addToken(char:GetAttribute(a))
         end
     end
-    local k, v = scanTeamValues(plr)
-    if k then return "Val:" .. k, v end
-    if char then
-        k, v = scanTeamValues(char)
-        if k then return "Val:" .. k, v end
+    local function scanValuesRoot(root)
+        if not root then return end
+        local checked = 0
+        for _, c in ipairs(root:GetChildren()) do
+            checked += 1
+            if checked > 40 then break end
+            if c:IsA("ValueBase") and TEAM_VALUE_NAMES[c.Name] then
+                addToken(readValueObj(c))
+            elseif c:IsA("Folder") or c:IsA("Configuration") then
+                local n = 0
+                for _, cc in ipairs(c:GetChildren()) do
+                    n += 1
+                    if n > 40 then break end
+                    if cc:IsA("ValueBase") and TEAM_VALUE_NAMES[cc.Name] then
+                        addToken(readValueObj(cc))
+                    end
+                end
+            end
+        end
     end
-    local tc = plr.TeamColor
-    if tc ~= nil and not DEFAULT_TEAM_COLORS[tc.Name] then
-        return "TeamColor", tc
-    end
-    return nil, nil
-end
-
-local function isSameTeam(k1, v1, k2, v2)
-    if k1 == nil or k2 == nil then return false end
-    return k1 == k2 and v1 == v2
+    scanValuesRoot(plr)
+    if char then scanValuesRoot(char) end
+    return tokens
 end
 
 local teamCache = {}
-local function getPlayerTeam(plr, now)
+local function getPlayerTeamTokens(plr, now)
     local c = teamCache[plr]
-    if c and now < c.at then return c.k, c.v end
-    local k, v = readTeam(plr, plr.Character)
-    teamCache[plr] = { at = now + TEAM_REFRESH, k = k, v = v }
-    return k, v
+    if c and now < c.at then return c.tokens end
+    local tokens = collectTeamTokens(plr, plr.Character)
+    teamCache[plr] = { at = now + TEAM_REFRESH, tokens = tokens }
+    return tokens
 end
 
-local lpTeamAt, lpTeamKey, lpTeamVal, lpTeamObj = 0, nil, nil, nil
-local function getLocalTeam(now)
-    local curTeam = LocalPlayer.Team
-    if now >= lpTeamAt or curTeam ~= lpTeamObj then
+local lpTeamAt, lpTeamTokens = 0, {}
+local function getLocalTeamTokens(now)
+    if now >= lpTeamAt then
         lpTeamAt = now + TEAM_REFRESH
-        lpTeamObj = curTeam
-        lpTeamKey, lpTeamVal = readTeam(LocalPlayer, LocalPlayer.Character)
+        lpTeamTokens = collectTeamTokens(LocalPlayer, LocalPlayer.Character)
     end
-    return lpTeamKey, lpTeamVal
+    return lpTeamTokens
 end
 
 local function areTeammates(plr, now)
-    local k, v = getPlayerTeam(plr, now)
-    local lk, lv = getLocalTeam(now)
-    return isSameTeam(k, v, lk, lv)
+    if plr == nil or plr == LocalPlayer then return false end
+    local lt = getLocalTeamTokens(now)
+    if next(lt) == nil then return false end
+    local pt = getPlayerTeamTokens(plr, now)
+    for token in pairs(pt) do
+        if lt[token] then return true end
+    end
+    return false
 end
 
 -- Per-target state -----------------------------------------------------------------------------------------------------
@@ -1285,9 +1346,11 @@ local function drawState(st, env, root, minX, minY, minZ, maxX, maxY, maxZ, colo
 
     if dist <= env.maxDist then
         local camCF, cam, vp = env.camCF, env.cam, env.vp
-        local okProj = true
+        local anyFront = false
         local sMinX, sMinY, sMaxX, sMaxY = math.huge, math.huge, -math.huge, -math.huge
-        -- 8 AABB corners -> project
+        -- Project every AABB corner that is in front of the camera. Corners
+        -- behind the near plane are skipped instead of rejecting the whole box,
+        -- so close-range players are not dropped when the box straddles the camera.
         for ix = 0, 1 do
             local x = ix == 0 and minX or maxX
             for iy = 0, 1 do
@@ -1295,47 +1358,60 @@ local function drawState(st, env, root, minX, minY, minZ, maxX, maxY, maxZ, colo
                 for iz = 0, 1 do
                     local z = iz == 0 and minZ or maxZ
                     local world = Vector3.new(x, y, z)
-                    local rel = camCF:PointToObjectSpace(world)
-                    if rel.Z >= 0 then
-                        okProj = false
-                        break
-                    end
                     local sp = cam:WorldToViewportPoint(world)
-                    if sp.X < sMinX then sMinX = sp.X end
-                    if sp.Y < sMinY then sMinY = sp.Y end
-                    if sp.X > sMaxX then sMaxX = sp.X end
-                    if sp.Y > sMaxY then sMaxY = sp.Y end
+                    if sp.Z > 0 then
+                        anyFront = true
+                        if sp.X < sMinX then sMinX = sp.X end
+                        if sp.Y < sMinY then sMinY = sp.Y end
+                        if sp.X > sMaxX then sMaxX = sp.X end
+                        if sp.Y > sMaxY then sMaxY = sp.Y end
+                    end
                 end
-                if not okProj then break end
             end
-            if not okProj then break end
+        end
+        if not anyFront then
+            local center = Vector3.new((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
+            local sp = cam:WorldToViewportPoint(center)
+            if sp.Z > 0 then
+                anyFront = true
+                sMinX, sMaxX = sp.X - 12, sp.X + 12
+                sMinY, sMaxY = sp.Y - 12, sp.Y + 12
+            end
         end
 
         local w, h = sMaxX - sMinX, sMaxY - sMinY
-        if okProj and w > 1 and h > 1 then
+        if anyFront and w > 0.5 and h > 0.5 then
             local bx = math.floor(sMinX + 0.5)
             local by = math.floor(sMinY + 0.5)
             local bw = math.max(1, math.floor(w + 0.5))
             local bh = math.max(1, math.floor(h + 0.5))
-            if bx < vp.X and bx + bw > 0 and by < vp.Y and by + bh > 0 then
+            -- Clamp the drawn box to the viewport so near-plane boxes never draw
+            -- from huge off-screen coordinates.
+            local clx0 = math.max(0, bx)
+            local cly0 = math.max(0, by)
+            local clx1 = math.min(vp.X, bx + bw)
+            local cly1 = math.min(vp.Y, by + bh)
+            if clx1 > clx0 and cly1 > cly0 then
+                local dbx, dby = clx0, cly0
+                local dbw, dbh = clx1 - clx0, cly1 - cly0
                 st.color = color
                 local r = st.r
-                local cx = bx + math.floor(bw * 0.5)
+                local cx = dbx + math.floor(dbw * 0.5)
 
                 if env.showBox then
-                    r.setBox(color, bx, by, bw, bh, true)
+                    r.setBox(color, dbx, dby, dbw, dbh, true)
                 else
                     r.setBox(color, 0, 0, 0, 0, false)
                 end
 
                 if env.showHealth and showHealthBar then
-                    r.setHealth(healthColor(frac), bx - 6, by, 3, bh, frac, true)
+                    r.setHealth(healthColor(frac), dbx - 6, dby, 3, dbh, frac, true)
                 else
                     r.setHealth(color, 0, 0, 0, 0, 1, false)
                 end
 
                 if env.showName then
-                    r.setName(label, cx, by - 18, color, true)
+                    r.setName(label, cx, dby - 18, color, true)
                 else
                     r.setName("", 0, 0, color, false)
                 end
@@ -1346,13 +1422,13 @@ local function drawState(st, env, root, minX, minY, minZ, maxX, maxY, maxZ, colo
                         st.distInt = studs
                         st.distStr = studs .. " studs"
                     end
-                    r.setDistance(st.distStr, cx, by + bh + 3, color, true)
+                    r.setDistance(st.distStr, cx, dby + dbh + 3, color, true)
                 else
                     r.setDistance("", 0, 0, color, false)
                 end
 
                 if env.showTracer then
-                    r.setTracer(Vector2.new(vp.X * 0.5, vp.Y), Vector2.new(cx, by + bh), color, true)
+                    r.setTracer(Vector2.new(vp.X * 0.5, vp.Y), Vector2.new(cx, dby + dbh), color, true)
                 else
                     r.setTracer(ZERO2, ZERO2, color, false)
                 end
