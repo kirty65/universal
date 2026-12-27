@@ -117,6 +117,10 @@ local Cfg = {
     TrigBots = true,
     TrigDelay = 70,                   -- ms between crosshair acquisition and shot
     TrigRange = 500,                  -- studs
+    TrigFOV = 40,                     -- px radius around crosshair; 0 = dead centre only
+    TrigShowFOV = true,
+    TrigWallCheck = true,
+    TrigHitChance = 100,
     -- Misc
     MiscAntiAFK = false,
     MiscGrassOff = false,
@@ -362,6 +366,13 @@ do
         :OnChanged(function(v) Cfg.TrigDelay = math.clamp(tonumber(v) or 70, 20, 250) end)
     TrigTune:AddSlider("Trig_Range", { Text = "Trigger range", Default = 500, Min = 20, Max = 1000, Rounding = 0, Suffix = " studs" })
         :OnChanged(function(v) Cfg.TrigRange = math.clamp(tonumber(v) or 500, 20, 1000) end)
+    TrigTune:AddSlider("Trig_FOV", { Text = "Trigger FOV", Default = 40, Min = 0, Max = 300, Rounding = 0, Suffix = " px" })
+        :OnChanged(function(v) Cfg.TrigFOV = math.clamp(tonumber(v) or 40, 0, 300) end)
+    TrigMain:AddToggle("Trig_FOVCircle", { Text = "Show trigger FOV circle", Default = true }):OnChanged(function(v) Cfg.TrigShowFOV = v == true end)
+    TrigMain:AddToggle("Trig_WallCheck", { Text = "Wall check", Default = true }):OnChanged(function(v) Cfg.TrigWallCheck = v == true end)
+    TrigMain:AddSlider("Trig_HitChance", { Text = "Hit chance", Default = 100, Min = 1, Max = 100, Rounding = 0, Suffix = " %" })
+        :OnChanged(function(v) Cfg.TrigHitChance = math.clamp(tonumber(v) or 100, 1, 100) end)
+    TrigMain:AddLabel({ Text = "Fires when an enemy is inside Trigger FOV and visible. 0 px = dead-centre crosshair only.", DoesWrap = true })
 
     local MiscTab = Window:AddTab("Misc")
     local MiscMain = MiscTab:AddGroupbox({ Name = "Misc", Side = "Left" })
@@ -3159,12 +3170,15 @@ local function mbRender(dt)
     end
 end
 
--- Trigger bot + Misc engine (do-block keeps main chunk local count under Luau's 200-register cap) ----------------------
+-- Trigger bot engine (block-scoped: keeps main chunk local count under Luau's 200-register cap) ------------------------
 do
 local TRIG_FIRE_COOLDOWN = 0.12
+local TRIG_MAX_FOV = 300
 local trigLastShot = 0
 local trigAcquiredAt = nil
 local trigLocked = nil
+local trigFovDrawing, trigFovLastR
+local trigRayParams
 
 local function trigBindKeyName()
     local el = Library.Options["Trig_Key"]
@@ -3178,6 +3192,28 @@ local function trigActive()
     if Cfg.TrigActivation == "Always" then return true end
     if Cfg.TrigActivation == "Toggle key" then return Cfg.TrigToggled end
     return Cfg.TrigHolding
+end
+
+local function trigGetRayParams()
+    if trigRayParams then return trigRayParams end
+    local rp = RaycastParams.new()
+    local ok = pcall(function() rp.FilterType = Enum.RaycastFilterType.Exclude end)
+    if not ok then pcall(function() rp.FilterType = Enum.RaycastFilterType.Blacklist end) end
+    rp.IgnoreWater = true
+    trigRayParams = rp
+    return rp
+end
+
+local function trigFilterList(extra)
+    local filter = {}
+    local char = LocalPlayer.Character
+    if char then filter[#filter + 1] = char end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character then filter[#filter + 1] = p.Character end
+    end
+    for i = 1, #npcHumanoids do filter[#filter + 1] = npcHumanoids[i] end
+    if extra then filter[#filter + 1] = extra end
+    return filter
 end
 
 local function trigFire()
@@ -3194,73 +3230,155 @@ local function trigFire()
     return false
 end
 
-local trigRayParams
-local function trigGetRayParams()
-    if trigRayParams then return trigRayParams end
-    local rp = RaycastParams.new()
-    local ok = pcall(function() rp.FilterType = Enum.RaycastFilterType.Exclude end)
-    if not ok then pcall(function() rp.FilterType = Enum.RaycastFilterType.Blacklist end) end
-    rp.IgnoreWater = true
-    trigRayParams = rp
-    return rp
-end
-
-local function trigRender()
-    if not trigActive() then
-        trigAcquiredAt = nil
-        trigLocked = nil
-        return
-    end
-    if UIS:GetFocusedTextBox() then
-        trigAcquiredAt = nil
-        return
-    end
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
-    local now = os.clock()
-    if now - trigLastShot < TRIG_FIRE_COOLDOWN then return end
-
-    local rp = trigGetRayParams()
-    rp.FilterDescendantsInstances = { LocalPlayer.Character }
-
-    local range = math.clamp(tonumber(Cfg.TrigRange) or 500, 20, 1000)
-    local origin = cam.CFrame.Position
-    local ok, res = pcall(function() return Workspace:Raycast(origin, cam.CFrame.LookVector * range, rp) end)
-    if not ok or not res or not res.Instance then
-        trigAcquiredAt = nil
-        trigLocked = nil
-        return
-    end
-
-    -- Nearest ancestor Model carrying a live Humanoid.
-    local targetModel = nil
-    local node = res.Instance
+local function trigResolveTarget(inst)
+    local node = inst
     local depth = 0
     while node ~= nil and node ~= Workspace and depth < 8 do
         depth += 1
         if node:IsA("Model") then
             local hum = node:FindFirstChildOfClass("Humanoid")
             if hum then
-                if hum.Health > 0 then targetModel = node end
-                break
+                if hum.Health > 0 then return node end
+                return nil
             end
         end
         node = node.Parent
     end
-    if not targetModel then
-        trigAcquiredAt = nil
-        trigLocked = nil
-        return
+    return nil
+end
+
+local function trigTargetAllowed(model, now)
+    local plr = Players:GetPlayerFromCharacter(model)
+    if plr then
+        if plr == LocalPlayer then return false end
+        if Cfg.TrigTeamCheck and areTeammates(plr, now) then return false end
+        return true
+    end
+    return Cfg.TrigBots == true
+end
+
+-- Picks the nearest-to-crosshair visible enemy inside Trigger FOV.
+local function trigPickTarget(cam, now, origin, range, fovPx)
+    local vp = cam.ViewportSize
+    local cx, cy = vp.X * 0.5, vp.Y * 0.5
+    local bestModel, bestScore, bestPart
+    local params = trigGetRayParams()
+
+    local function consider(model)
+        if model == nil or model.Parent == nil then return end
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then return end
+        if not trigTargetAllowed(model, now) then return end
+        local part = model:FindFirstChild("Head")
+        if not (part and part:IsA("BasePart")) then
+            part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+        end
+        if not (part and part:IsA("BasePart")) then return end
+        local pos = part.Position
+        local dist = (pos - origin).Magnitude
+        if dist < 1 or dist > range then return end
+        local sp = cam:WorldToViewportPoint(pos)
+        if sp.Z <= 0 then return end
+        local dx, dy = sp.X - cx, sp.Y - cy
+        local screenDist = math.sqrt(dx * dx + dy * dy)
+        if fovPx > 0 and screenDist > fovPx then return end
+        if bestScore and screenDist >= bestScore then return end
+        if Cfg.TrigWallCheck then
+            params.FilterDescendantsInstances = trigFilterList(model)
+            local okR, res = pcall(function() return Workspace:Raycast(origin, pos - origin, params) end)
+            if okR and res ~= nil and not res.Instance:IsDescendantOf(model) then return end
+        end
+        bestScore, bestModel, bestPart = screenDist, model, part
     end
 
-    local plr = Players:GetPlayerFromCharacter(targetModel)
-    if plr then
-        if plr == LocalPlayer or (Cfg.TrigTeamCheck and areTeammates(plr, now)) then
-            trigAcquiredAt = nil
-            trigLocked = nil
-            return
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.UserId ~= LocalPlayer.UserId then
+            consider(plr.Character)
         end
-    elseif not Cfg.TrigBots then
+    end
+    if Cfg.TrigBots then
+        local limit = math.min(#npcHumanoids, MAX_AIM_NPCS)
+        for i = 1, limit do consider(npcHumanoids[i]) end
+    end
+    return bestModel, bestScore, bestPart
+end
+
+-- Strict crosshair path: single centre ray (used when Trigger FOV = 0).
+local function trigCrosshairTarget(cam, now, origin, range)
+    local params = trigGetRayParams()
+    local filter = {}
+    local char = LocalPlayer.Character
+    if char then filter[1] = char end
+    params.FilterDescendantsInstances = filter
+    local ok, res = pcall(function() return Workspace:Raycast(origin, cam.CFrame.LookVector * range, params) end)
+    if not ok or not res or not res.Instance then return nil end
+    local model = trigResolveTarget(res.Instance)
+    if not model then return nil end
+    if not trigTargetAllowed(model, now) then return nil end
+    return model
+end
+
+local function trigEnsureFovVisual()
+    if trigFovDrawing then return end
+    if Drawing and Drawing.new then
+        local ok, circle = pcall(function()
+            local c = Drawing.new("Circle")
+            c.Color = Color3.fromRGB(255, 255, 255)
+            c.Thickness = 1.5
+            c.Transparency = 0.85
+            c.Filled = false
+            c.NumSides = 48
+            c.Visible = false
+            return c
+        end)
+        if ok and circle then trigFovDrawing = circle end
+    end
+end
+
+local function trigUpdateFovVisual(cam)
+    local show = cam ~= nil and trigActive() and Cfg.TrigShowFOV and (tonumber(Cfg.TrigFOV) or 0) > 0 and not Library.Unloaded
+    if show then trigEnsureFovVisual() end
+    if not trigFovDrawing then return end
+    if trigFovDrawing.Visible ~= show then trigFovDrawing.Visible = show end
+    if not show then return end
+    local vp = cam.ViewportSize
+    trigFovDrawing.Position = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    local r = math.clamp(effectiveFovPx(cam, tonumber(Cfg.TrigFOV) or 0), 1, TRIG_MAX_FOV * 1.6)
+    if trigFovLastR ~= r then
+        trigFovLastR = r
+        trigFovDrawing.Radius = r
+    end
+end
+
+local function trigRender()
+    local cam = Workspace.CurrentCamera
+    if not trigActive() then
+        trigAcquiredAt = nil
+        trigLocked = nil
+        if trigFovDrawing and trigFovDrawing.Visible then trigFovDrawing.Visible = false end
+        return
+    end
+    trigUpdateFovVisual(cam)
+    if UIS:GetFocusedTextBox() then
+        trigAcquiredAt = nil
+        return
+    end
+    if not cam then return end
+    local now = os.clock()
+    if now - trigLastShot < TRIG_FIRE_COOLDOWN then return end
+
+    local origin = cam.CFrame.Position
+    local range = math.clamp(tonumber(Cfg.TrigRange) or 500, 20, 1000)
+    local fovPx = math.clamp(tonumber(Cfg.TrigFOV) or 0, 0, TRIG_MAX_FOV)
+
+    local targetModel
+    if fovPx <= 0 then
+        targetModel = trigCrosshairTarget(cam, now, origin, range)
+    else
+        targetModel = trigPickTarget(cam, now, origin, range, effectiveFovPx(cam, fovPx))
+    end
+
+    if not targetModel then
         trigAcquiredAt = nil
         trigLocked = nil
         return
@@ -3273,12 +3391,24 @@ local function trigRender()
     end
     local delay = math.clamp(tonumber(Cfg.TrigDelay) or 70, 20, 250) / 1000
     if trigAcquiredAt and (now - trigAcquiredAt) >= delay then
-        if trigFire() then trigLastShot = now end
+        local chance = math.clamp(tonumber(Cfg.TrigHitChance) or 100, 1, 100)
+        if chance >= 100 or (math.random() * 100 <= chance) then
+            if trigFire() then trigLastShot = now end
+        end
     end
 end
 
 Cfg._TrigBindKeyName = trigBindKeyName
 Cfg._TrigRender = trigRender
+Cfg._TrigCleanup = function()
+    trigRayParams = nil
+    trigAcquiredAt = nil
+    trigLocked = nil
+    if trigFovDrawing then
+        pcall(function() trigFovDrawing:Remove() end)
+        trigFovDrawing = nil
+    end
+end
 end
 
 -- Misc: Anti-AFK, Grass off, Crates off, Potato mode -------------------------------------------------------------------
@@ -3536,6 +3666,7 @@ Library:OnUnload(function()
     mbClearBullets()
     mbVelCache = {}
     mbAimPos, mbAimPart, mbAimModel = nil, nil, nil
+    if Cfg._TrigCleanup then pcall(Cfg._TrigCleanup) end
     if Cfg._Cleanup then pcall(Cfg._Cleanup) end
     if mbFovDrawing then
         pcall(function() mbFovDrawing:Remove() end)
