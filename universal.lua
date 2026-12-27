@@ -102,7 +102,7 @@ local Cfg = {
     MBBulletSpeed = 600,
     MBSilentAim = true,
     MBMagicBullet = true,
-    MBRemoteMode = "Weapon remotes",  -- "Weapon remotes" | "All remotes"
+    MBRemoteMode = "Smart",              -- "Smart" | "Weapon names" | "All remotes"
     MBRewriteInstances = true,
     MBBulletTrack = true,
     MBTrackRadius = 400,
@@ -283,8 +283,8 @@ MBLayer:AddToggle("MB_MagicBullet", { Text = "Magic bullet (remote rewrite)", De
     :OnChanged(function(v) Cfg.MBMagicBullet = v == true end)
 MBLayer:AddDropdown("MB_RemoteMode", {
     Text = "Remote scope",
-    Values = { "Weapon remotes", "All remotes" },
-    Default = "Weapon remotes",
+    Values = { "Smart", "Weapon names", "All remotes" },
+    Default = "Smart",
 }):OnChanged(function(v) Cfg.MBRemoteMode = tostring(v) end)
 MBLayer:AddToggle("MB_RewriteInstances", { Text = "Retarget character instances", Default = true })
     :OnChanged(function(v) Cfg.MBRewriteInstances = v == true end)
@@ -331,7 +331,6 @@ local function mbIsActive()
     if act == "Toggle key" then return mbToggledOn end
     return mbHoldingKey
 end
-
 
 -- Renderer backends ----------------------------------------------------------------------------------------------------
 -- Every setter is dirty-checked: Drawing property writes cross into C++ and are
@@ -1990,10 +1989,11 @@ local mouse = LocalPlayer:GetMouse()
 local mbAimPos, mbAimPart, mbAimModel
 local mbFrameHitOK = false
 
-local MB_RAY_RADIUS = 5
+local MB_RAY_RADIUS = 6
 local MB_ORIGIN_RADIUS = 15
-local MB_ORIGIN_CHAR_RADIUS = 8
+local MB_ORIGIN_CHAR_RADIUS = 10
 local MB_MAX_LEAD = 80
+local MB_MAX_TABLE_DEPTH = 4
 
 local function mbRollHit()
     return mbFrameHitOK == true
@@ -2202,12 +2202,13 @@ local function mbWrap(fn)
 end
 
 local mbOldNamecall, mbOldIndex
+local mbHookStatus = "hooks: none"
 
 local MB_WEAPON_WORDS = {
     "fire", "shoot", "shot", "bullet", "projectile", "attack", "hit", "damage",
     "ray", "beam", "arrow", "cast", "throw", "blast", "gun", "weapon", "punch",
-    "swing", "strike", "slash", "combat", "sword", "melee", "click", "trigger",
-    "snipe", "launch", "knife", "stab", "slice",
+    "swing", "strike", "slash", "combat", "sword", "melee", "trigger",
+    "snipe", "launch", "knife", "stab", "slice", "aim", "target",
 }
 local MB_BLOCK_WORDS = {
     "teleport", "move", "walk", "sprint", "jump", "dash", "position", "cframe",
@@ -2216,6 +2217,10 @@ local MB_BLOCK_WORDS = {
     "kick", "ban", "report", "friend", "party", "team", "join", "leave",
     "gamepass", "prompt", "music", "sound", "emote", "dance", "anim",
     "respawn", "checkpoint", "stage", "level", "mouse", "hitscan",
+    "render", "rotate", "rotation", "place", "build", "delete", "destroy",
+    "remove", "drag", "drop", "grab", "carry", "interact", "select", "vote",
+    "map", "round", "timer", "ready", "start", "lobby", "queue", "spectate",
+    "door", "key", "code", "spin", "wave", "tool", "number", "slot", "price",
 }
 
 local function mbHasWord(s, list)
@@ -2227,7 +2232,7 @@ local function mbHasWord(s, list)
 end
 
 local function mbRemoteIsWeapon(name)
-    if mbHasWord(name, MB_BLOCK_WORDS) then return false end
+    if mbHasWord(name, MB_BLOCK_WORDS) and not mbHasWord(name, MB_WEAPON_WORDS) then return false end
     return mbHasWord(name, MB_WEAPON_WORDS)
 end
 
@@ -2245,13 +2250,21 @@ end
 local function mbShouldRewrite(remote, packed)
     if Cfg.MBRemoteMode == "All remotes" then return true end
     local ok, name = pcall(function() return remote.Name end)
-    if ok and type(name) == "string" and mbRemoteIsWeapon(name) then
-        return true
+    name = (ok and type(name) == "string") and name or ""
+    if Cfg.MBRemoteMode == "Weapon names" then
+        if mbRemoteIsWeapon(name) then return true end
+        return mbArgsLookLikeFire(packed)
     end
-    return mbArgsLookLikeFire(packed)
+    -- Smart: every remote not clearly belonging to movement / UI / economy.
+    -- Pure string/number remotes pass through untouched because nothing in
+    -- them is rewriteable.
+    if mbHasWord(name, MB_BLOCK_WORDS) and not mbHasWord(name, MB_WEAPON_WORDS) then
+        return false
+    end
+    return true
 end
 
-local function mbNearLocalCharacter(pos)
+local function mbNearLocalCharacter(pos, radius)
     local ch = LocalPlayer.Character
     if not ch then return false end
     local n = 0
@@ -2259,7 +2272,7 @@ local function mbNearLocalCharacter(pos)
         if d:IsA("BasePart") then
             n += 1
             if n > 30 then break end
-            if (d.Position - pos).Magnitude <= MB_ORIGIN_CHAR_RADIUS then
+            if (d.Position - pos).Magnitude <= radius then
                 return true
             end
         end
@@ -2296,59 +2309,89 @@ local function mbRewriteInstance(inst, aimPart, aimModel)
     return nil
 end
 
+local function mbRewriteValue(v, ctx, depth)
+    if depth > MB_MAX_TABLE_DEPTH then return v, false end
+    local tv = typeof(v)
+    if tv == "Vector3" then
+        local mag = v.Magnitude
+        if mag <= 0.001 then return v, false end
+        if mag <= 3 then
+            local dir = ctx.aimPos - ctx.camPos
+            if dir.Magnitude > 0.01 then
+                return dir.Unit * mag, true
+            end
+            return v, false
+        end
+        if (v - ctx.camPos).Magnitude > MB_ORIGIN_RADIUS
+            and not (ctx.nearChar and ctx.nearChar(v, MB_ORIGIN_CHAR_RADIUS)) then
+            return ctx.aimPos, true
+        end
+        return v, false
+    elseif tv == "CFrame" then
+        return CFrame.new(ctx.aimPos) * (v - v.Position), true
+    elseif tv == "Vector2" then
+        local spAim = ctx.spAim
+        if spAim.Z > 0 and v.X >= 0 and v.Y >= 0 and v.X <= ctx.vp.X and v.Y <= ctx.vp.Y then
+            return Vector2.new(spAim.X, spAim.Y), true
+        end
+        return v, false
+    elseif tv == "Ray" then
+        if (v.Origin - ctx.camPos).Magnitude <= MB_RAY_RADIUS
+            or (ctx.nearChar and ctx.nearChar(v.Origin, MB_ORIGIN_CHAR_RADIUS)) then
+            local dir = ctx.aimPos - v.Origin
+            if dir.Magnitude > 0.1 then
+                local range = math.max(v.Direction.Magnitude, dir.Magnitude + 1)
+                return Ray.new(v.Origin, dir.Unit * range), true
+            end
+        end
+        return v, false
+    elseif tv == "Instance" and Cfg.MBRewriteInstances then
+        local r = mbRewriteInstance(v, ctx.aimPart, ctx.aimModel)
+        if r then return r, true end
+        return v, false
+    elseif tv == "table" then
+        if ctx.seen[v] then return v, false end
+        ctx.seen[v] = true
+        local changed = false
+        local copy = nil
+        for k, item in pairs(v) do
+            local nv, ch = mbRewriteValue(item, ctx, depth + 1)
+            if ch then
+                if not copy then
+                    copy = {}
+                    for k2, v2 in pairs(v) do copy[k2] = v2 end
+                end
+                copy[k] = nv
+                changed = true
+            end
+        end
+        ctx.seen[v] = nil
+        if changed then return copy, true end
+        return v, false
+    end
+    return v, false
+end
+
 local function mbRewriteFireArgs(origin, camPos, aimPos, aimPart, aimModel)
     local cam = Workspace.CurrentCamera
     if not cam then return nil end
-    local vp = cam.ViewportSize
-    local spAim = cam:WorldToViewportPoint(aimPos)
-    local out = {}
-    local changed = false
+    local ctx = {
+        camPos = camPos,
+        aimPos = aimPos,
+        aimPart = aimPart,
+        aimModel = aimModel,
+        vp = cam.ViewportSize,
+        spAim = cam:WorldToViewportPoint(aimPos),
+        seen = {},
+        nearChar = mbNearLocalCharacter,
+    }
+    local out, any = {}, false
     for i = 1, origin.n do
-        local v = origin[i]
-        local tv = typeof(v)
-        if tv == "Vector3" then
-            local mag = v.Magnitude
-            if mag > 0.001 then
-                if mag <= 3 then
-                    local dir = aimPos - camPos
-                    if dir.Magnitude > 0.01 then
-                        out[i] = dir.Unit * mag
-                        changed = true
-                    else
-                        out[i] = v
-                    end
-                elseif (v - camPos).Magnitude > MB_ORIGIN_RADIUS and not mbNearLocalCharacter(v) then
-                    out[i] = aimPos
-                    changed = true
-                else
-                    out[i] = v
-                end
-            else
-                out[i] = v
-            end
-        elseif tv == "CFrame" then
-            out[i] = CFrame.new(aimPos) * (v - v.Position)
-            changed = true
-        elseif tv == "Vector2" then
-            if spAim.Z > 0 and v.X >= 0 and v.Y >= 0 and v.X <= vp.X and v.Y <= vp.Y then
-                out[i] = Vector2.new(spAim.X, spAim.Y)
-                changed = true
-            else
-                out[i] = v
-            end
-        elseif tv == "Instance" and Cfg.MBRewriteInstances then
-            local r = mbRewriteInstance(v, aimPart, aimModel)
-            if r then
-                out[i] = r
-                changed = true
-            else
-                out[i] = v
-            end
-        else
-            out[i] = v
-        end
+        local nv, ch = mbRewriteValue(origin[i], ctx, 1)
+        out[i] = nv
+        if ch then any = true end
     end
-    if not changed then return nil end
+    if not any then return nil end
     out.n = origin.n
     return out
 end
@@ -2359,27 +2402,39 @@ local function mbRewriteRaycall(method, self, ...)
     if not cam or not mbAimPos then return nil end
     local camPos = cam.CFrame.Position
     local args = table.pack(...)
+    local origin, dirIndex
     if method == "Raycast" then
-        local origin = args[1]
-        local direction = args[2]
-        if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then return nil end
-        if (origin - camPos).Magnitude > MB_RAY_RADIUS then return nil end
-        local dir = mbAimPos - origin
-        if dir.Magnitude < 0.1 then return nil end
-        local range = math.max(direction.Magnitude, dir.Magnitude + 1)
-        args[2] = dir.Unit * range
-        return args
+        origin = args[1]
+        dirIndex = 2
+    elseif method == "Spherecast" then
+        origin = args[1]
+        dirIndex = 3
+    elseif method == "Blockcast" then
+        origin = args[1]
+        dirIndex = 3
     elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
         local ray = args[1]
         if typeof(ray) ~= "Ray" then return nil end
-        if (ray.Origin - camPos).Magnitude > MB_RAY_RADIUS then return nil end
+        if (ray.Origin - camPos).Magnitude > MB_RAY_RADIUS
+            and not mbNearLocalCharacter(ray.Origin, MB_ORIGIN_CHAR_RADIUS) then return nil end
         local dir = mbAimPos - ray.Origin
         if dir.Magnitude < 0.1 then return nil end
         local range = math.max(ray.Direction.Magnitude, dir.Magnitude + 1)
         args[1] = Ray.new(ray.Origin, dir.Unit * range)
         return args
+    else
+        return nil
     end
-    return nil
+    if typeof(origin) ~= "Vector3" then return nil end
+    local direction = args[dirIndex]
+    if typeof(direction) ~= "Vector3" then return nil end
+    if (origin - camPos).Magnitude > MB_RAY_RADIUS
+        and not mbNearLocalCharacter(origin, MB_ORIGIN_CHAR_RADIUS) then return nil end
+    local dir = mbAimPos - origin
+    if dir.Magnitude < 0.1 then return nil end
+    local range = math.max(direction.Magnitude, dir.Magnitude + 1)
+    args[dirIndex] = dir.Unit * range
+    return args
 end
 
 local function mbMouseRedirect(key, fallback)
@@ -2408,6 +2463,12 @@ local function mbMouseRedirect(key, fallback)
     return fallback(key)
 end
 
+local function mbIsRayMethod(method)
+    return method == "Raycast" or method == "Spherecast" or method == "Blockcast"
+        or method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList"
+        or method == "FindPartOnRayWithWhitelist"
+end
+
 local function mbNamecallHook(self, ...)
     if not mbIsActive() then
         return mbOldNamecall(self, ...)
@@ -2427,7 +2488,7 @@ local function mbNamecallHook(self, ...)
             end
         end
         return mbOldNamecall(self, ...)
-    elseif method == "Raycast" or method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
+    elseif mbIsRayMethod(method) then
         if Cfg.MBSilentAim and mbAimPos and mbRollHit() then
             local ok, rewritten = pcall(mbRewriteRaycall, method, self, ...)
             if ok and rewritten then
@@ -2459,14 +2520,17 @@ local function mbIndexHook(self, key)
 end
 
 local function mbInstallHooks()
+    local namecallOn, indexOn, mouseOn = false, false, false
     if type(rawHookMethod) == "function" then
         if type(rawGetNamecallMethod) == "function" then
             pcall(function()
                 mbOldNamecall = rawHookMethod(game, "__namecall", mbWrap(mbNamecallHook))
+                namecallOn = mbOldNamecall ~= nil
             end)
         end
         pcall(function()
             mbOldIndex = rawHookMethod(game, "__index", mbWrap(mbIndexHook))
+            indexOn = mbOldIndex ~= nil
         end)
     end
     if type(rawGetRawMetatable) == "function" and type(rawSetReadonly) == "function" then
@@ -2474,7 +2538,10 @@ local function mbInstallHooks()
             local mmt = rawGetRawMetatable(mouse)
             if mmt == nil then return end
             local gameMt = rawGetRawMetatable(game)
-            if gameMt ~= nil and rawequal(mmt, gameMt) then return end
+            if gameMt ~= nil and rawequal(mmt, gameMt) then
+                mouseOn = true
+                return
+            end
             local oldMouseIndex = rawget(mmt, "__index")
             if type(oldMouseIndex) ~= "function" then return end
             rawSetReadonly(mmt, false)
@@ -2482,15 +2549,31 @@ local function mbInstallHooks()
                 return mbMouseRedirect(key, function(k) return oldMouseIndex(self, k) end)
             end)
             rawSetReadonly(mmt, true)
+            mouseOn = true
         end)
     end
+    if not mouseOn and type(rawHookMethod) == "function" then
+        pcall(function()
+            local oldMouseHook = rawHookMethod(mouse, "__index", mbWrap(function(self, key)
+                return mbMouseRedirect(key, function(k) return oldMouseHook(self, k) end)
+            end))
+            mouseOn = oldMouseHook ~= nil
+        end)
+    end
+    local function yn(b) return b and "on" or "off" end
+    mbHookStatus = "hooks: namecall " .. yn(namecallOn) .. " | index " .. yn(indexOn) .. " | mouse " .. yn(mouseOn)
 end
 mbInstallHooks()
+pcall(function()
+    Library:Notify({ Title = "Magic Bullet", Description = mbHookStatus })
+end)
+
 
 -- Magic Bullet: projectile tracking ------------------------------------------------------------------------------------
-local MB_MAX_PART_SIZE = 12
+local MB_MAX_PART_SIZE = 30
 local MB_TRACK_LIFETIME = 4
-local MB_MAX_TRACKED = 96
+local MB_MAX_TRACKED = 128
+local MB_RENDER_NAME = "Universal_MB_Render"
 
 local mbTrackedBullets = {}
 local mbWatched = {}
@@ -2512,7 +2595,7 @@ end
 local function mbOnDescendantAdded(inst)
     if not Cfg.MBEnabled or not Cfg.MBBulletTrack or Library.Unloaded then return end
     if not inst:IsA("BasePart") then return end
-    if #mbPending >= 200 then return end
+    if #mbPending >= 300 then return end
     mbPending[#mbPending + 1] = inst
 end
 
@@ -2543,9 +2626,9 @@ local function mbUpdateBullets(now, cam, aimPos, dt)
     end
 
     for part, w in pairs(mbWatched) do
-        if part.Parent == nil or now - w.at > 0.75 then
+        if part.Parent == nil or now - w.at > 1.2 then
             mbWatched[part] = nil
-        elseif (part.Position - w.pos).Magnitude > 0.6 then
+        elseif (part.Position - w.pos).Magnitude > 0.25 then
             mbWatched[part] = nil
             if mbTrackedCount < MB_MAX_TRACKED then
                 mbTrackedBullets[part] = { expires = now + MB_TRACK_LIFETIME, origin = part.Position, born = now }
@@ -2568,12 +2651,12 @@ local function mbUpdateBullets(now, cam, aimPos, dt)
                 local unit = dir / d
                 local speed = Cfg.MBBulletSpeed
                 if part.Anchored then
-                    local step = math.min(d, speed * dt)
-                    part.CFrame = part.CFrame + unit * step
+                    part.CFrame = part.CFrame + unit * math.min(d, speed * dt)
                 else
                     local cur = part.AssemblyLinearVelocity.Magnitude
                     if cur > speed then speed = cur end
                     part.AssemblyLinearVelocity = unit * speed
+                    part.CFrame = part.CFrame + unit * math.min(d, speed * dt)
                 end
             end
         end
@@ -2621,7 +2704,12 @@ end
 
 -- Wiring ---------------------------------------------------------------------------------------------------------------
 local conns = {}
-table.insert(conns, RunService.RenderStepped:Connect(mbRender))
+local mbUsedBind = pcall(function()
+    RunService:BindToRenderStep(MB_RENDER_NAME, Enum.RenderPriority.Last.Value, mbRender)
+end)
+if not mbUsedBind then
+    table.insert(conns, RunService.RenderStepped:Connect(mbRender))
+end
 table.insert(conns, Workspace.DescendantAdded:Connect(mbOnDescendantAdded))
 table.insert(conns, RunService.RenderStepped:Connect(espRender))
 table.insert(conns, UIS.InputBegan:Connect(function(input)
@@ -2666,6 +2754,9 @@ for _, plr in ipairs(Players:GetPlayers()) do
 end
 
 Library:OnUnload(function()
+    if mbUsedBind then
+        pcall(function() RunService:UnbindFromRenderStep(MB_RENDER_NAME) end)
+    end
     if usedBind then
         pcall(function() RunService:UnbindFromRenderStep(AIM_RENDER_NAME) end)
     end
