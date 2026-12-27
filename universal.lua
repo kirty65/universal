@@ -69,7 +69,7 @@ local Cfg = {
     EspDistance = true,
     EspTracer = false,
     EspAutoReset = true,
-    EspMaxDistance = 1000,
+    EspMaxDistance = 5000,
     EspHealthColor = false,
     EspTeamColor = false,
     EspUpdateFPS = 60,
@@ -186,8 +186,8 @@ EspMain:AddToggle("ESP_AutoReset", { Text = "Auto reset", Default = true }):OnCh
 EspVisuals:AddToggle("ESP_HealthColor", { Text = "Health colouring", Default = false }):OnChanged(function(v) Cfg.EspHealthColor = v == true end)
 EspVisuals:AddToggle("ESP_TeamColor", { Text = "Team colouring", Default = false }):OnChanged(function(v) Cfg.EspTeamColor = v == true end)
 
-EspFraming:AddSlider("ESP_MaxDistance", { Text = "Max distance", Default = 1000, Min = 50, Max = 5000, Rounding = 0, Suffix = " studs" })
-    :OnChanged(function(v) Cfg.EspMaxDistance = tonumber(v) or 1000 end)
+EspFraming:AddSlider("ESP_MaxDistance", { Text = "Max distance", Default = 5000, Min = 50, Max = 5000, Rounding = 0, Suffix = " studs" })
+    :OnChanged(function(v) Cfg.EspMaxDistance = tonumber(v) or 5000 end)
 EspFraming:AddDropdown("ESP_FPS", { Text = "Update rate", Values = { "30 FPS", "60 FPS", "120 FPS" }, Default = "60 FPS" })
     :OnChanged(function(v)
         local n = tonumber(tostring(v):match("%d+")) or 60
@@ -831,6 +831,19 @@ local function collectTeamTokens(plr, char)
             return
         end
         tokens[raw] = true
+        -- Normalise variants so "Red Team", "red_team", "Team Red" and "Red"
+        -- all land on the same token.
+        local compact = string.gsub(raw, "[^%w]", "")
+        if #compact > 0 then tokens[compact] = true end
+        local stripped = string.gsub(raw, "team", "")
+        stripped = string.gsub(stripped, "[^%w]", "")
+        if #stripped > 0 and stripped ~= compact then tokens[stripped] = true end
+        local padded = " " .. string.gsub(raw, "[^%w]", " ") .. " "
+        for _, color in ipairs({ "red", "blue", "green", "yellow", "orange", "purple", "pink", "cyan", "black", "brown", "teal", "lime", "maroon", "navy", "white" }) do
+            if string.find(padded, " " .. color .. " ", 1, true) then
+                tokens[color] = true
+            end
+        end
     end
     local function addTeamObject(team)
         if team == nil then return end
@@ -904,15 +917,29 @@ local function getLocalTeamTokens(now)
     return lpTeamTokens
 end
 
-local function areTeammates(plr, now)
-    if plr == nil or plr == LocalPlayer then return false end
-    local lt = getLocalTeamTokens(now)
-    if next(lt) == nil then return false end
-    local pt = getPlayerTeamTokens(plr, now)
-    for token in pairs(pt) do
-        if lt[token] then return true end
+local function teamRelation(plr, now)
+    if plr == nil or plr == LocalPlayer then return "neutral" end
+    -- Direct Team instance match first: same object = teammate.
+    local lteam = LocalPlayer.Team
+    local pteam = plr.Team
+    if lteam ~= nil and pteam ~= nil then
+        if pteam == lteam then return "teammate" end
+        local lname = tostring(lteam.Name)
+        local pname = tostring(pteam.Name)
+        if string.lower(lname) == string.lower(pname) then return "teammate" end
     end
-    return false
+    local lt = getLocalTeamTokens(now)
+    local pt = getPlayerTeamTokens(plr, now)
+    if next(pt) == nil then return "neutral" end
+    if next(lt) == nil then return "enemy" end
+    for token in pairs(pt) do
+        if lt[token] then return "teammate" end
+    end
+    return "enemy"
+end
+
+local function areTeammates(plr, now)
+    return teamRelation(plr, now) == "teammate"
 end
 
 -- Per-target state -----------------------------------------------------------------------------------------------------
@@ -1451,7 +1478,8 @@ local function processPlayer(plr, env)
         states[plr] = st
     end
 
-    if env.teamCheck and areTeammates(plr, env.now) then
+    if env.teamCheck and teamRelation(plr, env.now) ~= "enemy" then
+        -- Teammates AND teamless/neutral players stay off the ESP.
         hideAll(st)
         return
     end
