@@ -26,8 +26,30 @@
     check raycast, FOV circle.
 ]]
 
-local REPO = "https://raw.githubusercontent.com/kirty65/gui-library/main/"
-local Library = loadstring(game:HttpGet(REPO .. "gui_library.lua"))()
+-- gui-library fetch with mirror fallbacks (raw GitHub first, then CDNs).
+local function fetchSource(urls, minLen)
+    local lastErr = "no url"
+    local httpGet = game.HttpGet
+    for _, u in ipairs(urls) do
+        local ok, res = pcall(httpGet, game, u)
+        if ok and type(res) == "string" and #res >= minLen then
+            return res
+        end
+        if not ok then lastErr = tostring(res) end
+    end
+    error("fetch failed: " .. tostring(lastErr))
+end
+
+local function guiLibraryURLs()
+    return {
+        "https://raw.githubusercontent.com/kirty65/gui-library/main/gui_library.lua",
+        "https://cdn.jsdelivr.net/gh/kirty65/gui-library@main/gui_library.lua",
+        "https://raw.gitmirror.com/kirty65/gui-library/main/gui_library.lua",
+        "https://ghproxy.net/https://raw.githubusercontent.com/kirty65/gui-library/main/gui_library.lua",
+    }
+end
+
+local Library = loadstring(fetchSource(guiLibraryURLs(), 1000))()
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
