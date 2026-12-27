@@ -1976,13 +1976,10 @@ local function aimRender(dt)
     end
 end
 
-local usedBind = pcall(function()
-    RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, aimRender)
-end)
-local aimFallbackConn
-if not usedBind then
-    aimFallbackConn = RunService.RenderStepped:Connect(aimRender)
-end
+-- Always drive the aimbot from RenderStepped (same loop ESP uses). BindToRenderStep
+-- can be silently ignored by some executors or overridden by custom game cameras.
+local usedBind = false
+local aimFallbackConn = RunService.RenderStepped:Connect(aimRender)
 
 -- Magic Bullet: target selection + hooks ------------------------------------------------------------------------------
 local mouse = LocalPlayer:GetMouse()
@@ -2685,18 +2682,23 @@ local function mbRender(dt)
     mbUpdateFovVisual(cam)
     ensureNpcScan(now, cam.CFrame.Position)
 
+    local steeringPos
     if mbIsActive() then
         mbFrameHitOK = Cfg.MBHitChance >= 100 or (math.random() * 100 <= Cfg.MBHitChance)
         local aimPos, part, model = mbPickTarget(cam, now)
         mbAimPos, mbAimPart, mbAimModel = aimPos, part, model
+        steeringPos = aimPos
     else
         mbFrameHitOK = false
         mbAimPos, mbAimPart, mbAimModel = nil, nil, nil
+        if Cfg.MBBulletTrack then
+            steeringPos = mbPickTarget(cam, now)
+        end
     end
 
     if Cfg.MBBulletTrack then
         local step = math.clamp(tonumber(dt) or 0.016, 0, 0.1)
-        mbUpdateBullets(now, cam, mbAimPos, step)
+        mbUpdateBullets(now, cam, steeringPos, step)
     elseif mbTrackedCount > 0 or next(mbWatched) ~= nil or #mbPending > 0 then
         mbClearBullets()
     end
@@ -2704,12 +2706,8 @@ end
 
 -- Wiring ---------------------------------------------------------------------------------------------------------------
 local conns = {}
-local mbUsedBind = pcall(function()
-    RunService:BindToRenderStep(MB_RENDER_NAME, Enum.RenderPriority.Last.Value, mbRender)
-end)
-if not mbUsedBind then
-    table.insert(conns, RunService.RenderStepped:Connect(mbRender))
-end
+local mbUsedBind = false
+table.insert(conns, RunService.RenderStepped:Connect(mbRender))
 table.insert(conns, Workspace.DescendantAdded:Connect(mbOnDescendantAdded))
 table.insert(conns, RunService.RenderStepped:Connect(espRender))
 table.insert(conns, UIS.InputBegan:Connect(function(input)
@@ -2741,6 +2739,30 @@ table.insert(conns, UIS.InputEnded:Connect(function(input)
     if inputMatchesKey(input, mbBindKeyName()) then
         mbHoldingKey = false
     end
+end))
+-- Direct mouse button fallbacks: games that lock the cursor / swallow UIS input
+-- still fire Mouse.Button1Down/Button2Down.
+table.insert(conns, mouse.Button1Down:Connect(function()
+    if Library.Unloaded or UIS:GetFocusedTextBox() then return end
+    local k = bindKeyName()
+    if k == "MB1" then holdingKey = true end
+    local mk = mbBindKeyName()
+    if mk == "MB1" then mbHoldingKey = true end
+end))
+table.insert(conns, mouse.Button1Up:Connect(function()
+    if bindKeyName() == "MB1" then holdingKey = false end
+    if mbBindKeyName() == "MB1" then mbHoldingKey = false end
+end))
+table.insert(conns, mouse.Button2Down:Connect(function()
+    if Library.Unloaded or UIS:GetFocusedTextBox() then return end
+    local k = bindKeyName()
+    if k == "MB2" then holdingKey = true end
+    local mk = mbBindKeyName()
+    if mk == "MB2" then mbHoldingKey = true end
+end))
+table.insert(conns, mouse.Button2Up:Connect(function()
+    if bindKeyName() == "MB2" then holdingKey = false end
+    if mbBindKeyName() == "MB2" then mbHoldingKey = false end
 end))
 table.insert(conns, Players.PlayerAdded:Connect(function(plr)
     bindPlayer(plr)
