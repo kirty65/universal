@@ -120,7 +120,7 @@ local PROP_SCAN_NODES = 450       -- instance budget per prop scan
 local NPC_SCAN_BUDGET = 500       -- instance budget per NPC scan
 local MAX_NPCS = 36               -- nearest NPC targets tracked for ESP
 local MAX_AIM_NPCS = 24           -- nearest Humanoid NPCs considered by aimbot
-local TEAM_REFRESH = 0.5
+local TEAM_REFRESH = 0.2
 
 local holdingKey = false
 local toggledOn = false
@@ -984,37 +984,123 @@ local function collectTeamTokens(plr, char)
     return tokens
 end
 
-local teamCache = {}
-local function getPlayerTeamTokens(plr, now)
-    local c = teamCache[plr]
-    if c and now < c.at then return c.tokens end
-    local tokens = collectTeamTokens(plr, plr.Character)
-    teamCache[plr] = { at = now + TEAM_REFRESH, tokens = tokens }
-    return tokens
+local function normalizeTeamValue(raw)
+    if raw == nil or raw == false then return nil end
+    local tv = typeof(raw)
+    if tv == "EnumItem" or tv == "Instance" then
+        raw = raw.Name
+    elseif tv == "Color3" then
+        raw = "color:" .. tostring(math.floor(raw.R * 255 + 0.5)) .. "," .. tostring(math.floor(raw.G * 255 + 0.5)) .. "," .. tostring(math.floor(raw.B * 255 + 0.5))
+    elseif tv == "BrickColor" then
+        raw = raw.Name
+    end
+    if type(raw) == "number" then
+        if raw == 0 then return nil end
+        raw = tostring(raw)
+    elseif type(raw) == "string" then
+        raw = string.lower(raw)
+        if GENERIC_TEAM_VALUES[raw] or raw == "0" then return nil end
+    else
+        return nil
+    end
+    local compact = string.gsub(raw, "[^%w]", "")
+    if #compact == 0 or GENERIC_TEAM_VALUES[compact] then return nil end
+    return compact
 end
 
-local lpTeamAt, lpTeamTokens = 0, {}
-local function getLocalTeamTokens(now)
-    if now >= lpTeamAt then
-        lpTeamAt = now + TEAM_REFRESH
-        lpTeamTokens = collectTeamTokens(LocalPlayer, LocalPlayer.Character)
+-- Keyed team values: attribute name (or ValueBase name) -> normalized value.
+local function collectTeamAttrs(plr, char)
+    local attrs = {}
+    local function put(key, raw)
+        local k = string.lower(key)
+        if attrs[k] ~= nil then return end
+        local v = normalizeTeamValue(raw)
+        if v ~= nil then attrs[k] = v end
     end
-    return lpTeamTokens
+    for _, a in ipairs(TEAM_ATTRS) do put(a, plr:GetAttribute(a)) end
+    if char then
+        for _, a in ipairs(TEAM_ATTRS) do put(a, char:GetAttribute(a)) end
+    end
+    local function scanRoot(root)
+        if not root then return end
+        local checked = 0
+        for _, c in ipairs(root:GetChildren()) do
+            checked += 1
+            if checked > 40 then break end
+            if c:IsA("ValueBase") and TEAM_VALUE_NAMES[c.Name] then
+                put(c.Name, readValueObj(c))
+            elseif c:IsA("Folder") or c:IsA("Configuration") then
+                local n = 0
+                for _, cc in ipairs(c:GetChildren()) do
+                    n += 1
+                    if n > 40 then break end
+                    if cc:IsA("ValueBase") and TEAM_VALUE_NAMES[cc.Name] then
+                        put(cc.Name, readValueObj(cc))
+                    end
+                end
+            end
+        end
+    end
+    scanRoot(plr)
+    if char then scanRoot(char) end
+    return attrs
+end
+
+local TEAM_PRIORITY = {
+    "team", "teamname", "teamid", "teamcolor", "teamcolorname", "team_color",
+    "team_side", "teamside", "side", "faction", "allegiance",
+}
+
+local teamCache = {}
+local function getPlayerTeamData(plr, now)
+    local c = teamCache[plr]
+    if c and now < c.at then return c.tokens, c.attrs end
+    local char = plr.Character
+    local tokens = collectTeamTokens(plr, char)
+    local attrs = collectTeamAttrs(plr, char)
+    teamCache[plr] = { at = now + TEAM_REFRESH, tokens = tokens, attrs = attrs, char = char }
+    return tokens, attrs
+end
+
+local lpTeamAt, lpTeamTokens, lpTeamAttrs, lpTeamChar = 0, {}, {}, nil
+local function getLocalTeamData(now)
+    local char = LocalPlayer.Character
+    if now >= lpTeamAt or char ~= lpTeamChar then
+        lpTeamAt = now + TEAM_REFRESH
+        lpTeamChar = char
+        lpTeamTokens = collectTeamTokens(LocalPlayer, char)
+        lpTeamAttrs = collectTeamAttrs(LocalPlayer, char)
+    end
+    return lpTeamTokens, lpTeamAttrs
 end
 
 local function teamRelation(plr, now)
     if plr == nil or plr == LocalPlayer then return "neutral" end
-    -- Direct Team instance match first: same object = teammate.
-    local lteam = LocalPlayer.Team
-    local pteam = plr.Team
+    -- 1. Player.Team is authoritative when both sides expose it.
+    local lteam, pteam = LocalPlayer.Team, plr.Team
     if lteam ~= nil and pteam ~= nil then
         if pteam == lteam then return "teammate" end
-        local lname = tostring(lteam.Name)
-        local pname = tostring(pteam.Name)
-        if string.lower(lname) == string.lower(pname) then return "teammate" end
+        if normalizeTeamValue(lteam.Name) == normalizeTeamValue(pteam.Name) then return "teammate" end
+        return "enemy"
     end
-    local lt = getLocalTeamTokens(now)
-    local pt = getPlayerTeamTokens(plr, now)
+    -- 2. Non-default TeamColor is authoritative when both sides expose it.
+    local ltc, ptc = LocalPlayer.TeamColor, plr.TeamColor
+    local ldef = ltc == nil or DEFAULT_TEAM_COLORS[ltc.Name]
+    local pdef = ptc == nil or DEFAULT_TEAM_COLORS[ptc.Name]
+    if not ldef and not pdef then
+        if ltc == ptc or normalizeTeamValue(ltc.Name) == normalizeTeamValue(ptc.Name) then return "teammate" end
+        return "enemy"
+    end
+    -- 3. Shared keyed attributes / ValueBase objects, checked in priority order.
+    local lt, lattrs = getLocalTeamData(now)
+    local pt, pattrs = getPlayerTeamData(plr, now)
+    for _, key in ipairs(TEAM_PRIORITY) do
+        local lv, pv = lattrs[key], pattrs[key]
+        if lv ~= nil and pv ~= nil then
+            if lv == pv then return "teammate" else return "enemy" end
+        end
+    end
+    -- 4. Token fallback for mixed sources (one side attribute, other token).
     if next(pt) == nil then return "neutral" end
     if next(lt) == nil then return "enemy" end
     for token in pairs(pt) do
@@ -1106,9 +1192,11 @@ local function bindPlayer(plr)
     end
     local list = {}
     table.insert(list, plr.CharacterAdded:Connect(function()
+        teamCache[plr] = nil
         if Cfg.EspAutoReset then resetPlayerState(plr) end
     end))
     table.insert(list, plr.CharacterRemoving:Connect(function()
+        teamCache[plr] = nil
         if Cfg.EspAutoReset then resetPlayerState(plr) end
     end))
     charConns[plr] = list
