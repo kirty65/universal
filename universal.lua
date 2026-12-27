@@ -9,13 +9,16 @@
     Requires gui-library (fetched below from its own repo, never modified):
         https://raw.githubusercontent.com/kirty65/gui-library/main/gui_library.lua
 
-    Tabs: ESP and Aimbot in one window (plus the built-in Settings tab).
+    Tabs: ESP, Aimbot and Magic Bullet in one window (plus the built-in Settings tab).
 
     ESP: body-part-only box (tools / accessories / slap handles excluded), prop /
     hide-and-seek detection always on (name, attributes, tags, child values,
     bounded depth-3 scan), automatic NPC tracking (live Humanoid + tagged prop
     forms), auto reset (1 s refresh, CharacterAdded/Removing, manual Reset ESP),
     full team signature check, FPS cap, dirty-checked Drawing setters.
+
+    Magic Bullet: silent aim (mouse / ray hooks), remote rewrite (FireServer /
+    InvokeServer target args), bullet track (steers freshly spawned projectiles).
 
     Aimbot: FOV or Distance targeting, Head / Body / HumanoidRootPart part
     picker, Camera CFrame (BindToRenderStep after game camera) or Mouse move,
@@ -61,6 +64,26 @@ local Cfg = {
     AimMaxDistance = 500,
     AimSmoothness = 8,
     AimMethod = "Camera CFrame",      -- "Camera CFrame" | "Mouse move"
+    -- Magic Bullet
+    MBEnabled = false,
+    MBActivation = "Hold key",        -- "Hold key" | "Toggle key" | "Always"
+    MBTeamCheck = true,
+    MBTargetNPCs = true,
+    MBHitChance = 100,
+    MBShowFOV = true,
+    MBTargetMode = "FOV",             -- "FOV" | "Distance"
+    MBTargetPart = "Head",            -- "Head" | "Body" | "HumanoidRootPart"
+    MBFOV = 160,
+    MBMaxDistance = 500,
+    MBLead = true,
+    MBLeadScale = 100,
+    MBBulletSpeed = 600,
+    MBSilentAim = true,
+    MBMagicBullet = true,
+    MBRemoteMode = "Weapon remotes",  -- "Weapon remotes" | "All remotes"
+    MBRewriteInstances = true,
+    MBBulletTrack = true,
+    MBTrackRadius = 400,
 }
 
 local WHITE = Color3.fromRGB(255, 255, 255)
@@ -204,6 +227,89 @@ AimExtras:AddDropdown("Aim_Method", {
 end)
 AimExtras:AddSlider("Aim_Smooth", { Text = "Smoothness", Default = 8, Min = 1, Max = 100, Rounding = 0 })
     :OnChanged(function(v) Cfg.AimSmoothness = tonumber(v) or 8 end)
+-- Magic Bullet tab -----------------------------------------------------------------------------------------------------
+local mbHoldingKey = false
+local mbToggledOn = false
+
+local MBTab = Window:AddTab("Magic Bullet")
+local MBMain = MBTab:AddGroupbox({ Name = "Main", Side = "Left" })
+local MBLayer = MBTab:AddGroupbox({ Name = "Layers", Side = "Left" })
+local MBTarget = MBTab:AddGroupbox({ Name = "Target", Side = "Right" })
+
+local mbEnabledToggle = MBMain:AddToggle("MB_Enabled", { Text = "Enable magic bullet", Default = false })
+mbEnabledToggle:OnChanged(function(v) Cfg.MBEnabled = v == true end)
+local mbKeyPicker = mbEnabledToggle:AddKeyPicker("MB_Key", { Default = "MB2", Mode = "Hold" })
+
+MBMain:AddDropdown("MB_Activation", {
+    Text = "Activation",
+    Values = { "Hold key", "Toggle key", "Always" },
+    Default = "Hold key",
+}):OnChanged(function(v)
+    Cfg.MBActivation = tostring(v)
+    mbHoldingKey = false
+    mbToggledOn = false
+end)
+MBMain:AddSlider("MB_HitChance", { Text = "Hit chance", Default = 100, Min = 1, Max = 100, Rounding = 0, Suffix = " %" })
+    :OnChanged(function(v) Cfg.MBHitChance = math.clamp(tonumber(v) or 100, 1, 100) end)
+MBMain:AddToggle("MB_TeamCheck", { Text = "Team check", Default = true }):OnChanged(function(v) Cfg.MBTeamCheck = v == true end)
+MBMain:AddToggle("MB_NPCs", { Text = "Target NPCs", Default = true }):OnChanged(function(v) Cfg.MBTargetNPCs = v == true end)
+MBMain:AddToggle("MB_FOVCircle", { Text = "Show FOV circle", Default = true }):OnChanged(function(v) Cfg.MBShowFOV = v == true end)
+
+MBLayer:AddToggle("MB_SilentAim", { Text = "Silent aim (mouse / ray hooks)", Default = true })
+    :OnChanged(function(v) Cfg.MBSilentAim = v == true end)
+MBLayer:AddToggle("MB_MagicBullet", { Text = "Magic bullet (remote rewrite)", Default = true })
+    :OnChanged(function(v) Cfg.MBMagicBullet = v == true end)
+MBLayer:AddDropdown("MB_RemoteMode", {
+    Text = "Remote scope",
+    Values = { "Weapon remotes", "All remotes" },
+    Default = "Weapon remotes",
+}):OnChanged(function(v) Cfg.MBRemoteMode = tostring(v) end)
+MBLayer:AddToggle("MB_RewriteInstances", { Text = "Retarget character instances", Default = true })
+    :OnChanged(function(v) Cfg.MBRewriteInstances = v == true end)
+MBLayer:AddToggle("MB_BulletTrack", { Text = "Bullet track (steer projectiles)", Default = true })
+    :OnChanged(function(v) Cfg.MBBulletTrack = v == true end)
+MBLayer:AddSlider("MB_TrackRadius", { Text = "Track radius", Default = 400, Min = 50, Max = 2000, Rounding = 0, Suffix = " studs" })
+    :OnChanged(function(v) Cfg.MBTrackRadius = tonumber(v) or 400 end)
+
+MBTarget:AddDropdown("MB_TargetMode", {
+    Text = "Target mode",
+    Values = { "FOV", "Distance" },
+    Default = "FOV",
+}):OnChanged(function(v) Cfg.MBTargetMode = tostring(v) end)
+MBTarget:AddDropdown("MB_TargetPart", {
+    Text = "Target part",
+    Values = { "Head", "Body", "HumanoidRootPart" },
+    Default = "Head",
+}):OnChanged(function(v) Cfg.MBTargetPart = tostring(v) end)
+MBTarget:AddSlider("MB_FOV", { Text = "FOV radius", Default = 160, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
+    :OnChanged(function(v) Cfg.MBFOV = tonumber(v) or 160 end)
+MBTarget:AddSlider("MB_MaxDistance", { Text = "Max distance", Default = 500, Min = 10, Max = 3000, Rounding = 0, Suffix = " studs" })
+    :OnChanged(function(v) Cfg.MBMaxDistance = tonumber(v) or 500 end)
+MBTarget:AddToggle("MB_Lead", { Text = "Lead prediction", Default = true }):OnChanged(function(v) Cfg.MBLead = v == true end)
+MBTarget:AddSlider("MB_LeadScale", { Text = "Lead amount", Default = 100, Min = 0, Max = 200, Rounding = 0, Suffix = " %" })
+    :OnChanged(function(v) Cfg.MBLeadScale = tonumber(v) or 100 end)
+MBTarget:AddSlider("MB_Speed", { Text = "Projectile speed", Default = 600, Min = 50, Max = 3000, Rounding = 0, Suffix = " studs/s" })
+    :OnChanged(function(v) Cfg.MBBulletSpeed = math.clamp(tonumber(v) or 600, 50, 3000) end)
+
+local function mbBindKeyName()
+    local v = mbKeyPicker.Value
+    if typeof(v) == "EnumItem" then return v.Name end
+    return v
+end
+
+mbKeyPicker:OnChanged(function()
+    mbHoldingKey = false
+    mbToggledOn = false
+end)
+
+local function mbIsActive()
+    if not Cfg.MBEnabled or Library.Unloaded then return false end
+    local act = Cfg.MBActivation
+    if act == "Always" then return true end
+    if act == "Toggle key" then return mbToggledOn end
+    return mbHoldingKey
+end
+
 
 -- Renderer backends ----------------------------------------------------------------------------------------------------
 -- Every setter is dirty-checked: Drawing property writes cross into C++ and are
@@ -1857,8 +1963,644 @@ if not usedBind then
     aimFallbackConn = RunService.RenderStepped:Connect(aimRender)
 end
 
+-- Magic Bullet: target selection + hooks ------------------------------------------------------------------------------
+local mouse = LocalPlayer:GetMouse()
+local mbAimPos, mbAimPart, mbAimModel
+local mbFrameHitOK = false
+
+local MB_RAY_RADIUS = 5
+local MB_ORIGIN_RADIUS = 15
+local MB_ORIGIN_CHAR_RADIUS = 8
+local MB_MAX_LEAD = 80
+
+local function mbRollHit()
+    return mbFrameHitOK == true
+end
+
+local mbVelCache = {}
+local function mbEstimateVelocity(model, rootPos, now)
+    local e = mbVelCache[model]
+    if not e then
+        mbVelCache[model] = { pos = rootPos, at = now, vel = Vector3.zero }
+        return Vector3.zero
+    end
+    local dt = now - e.at
+    if dt <= 0 or dt > 0.75 then
+        e.pos = rootPos
+        e.at = now
+        e.vel = Vector3.zero
+        return Vector3.zero
+    end
+    if dt >= 0.008 then
+        local raw = (rootPos - e.pos) / dt
+        local mag = raw.Magnitude
+        if mag > 500 then raw = raw * (500 / mag) end
+        e.vel = e.vel:Lerp(raw, 0.35)
+        e.pos = rootPos
+        e.at = now
+    end
+    if e.vel.Magnitude < 0.5 then return Vector3.zero end
+    return e.vel
+end
+
+local function mbPickTarget(cam, now)
+    local camPos = cam.CFrame.Position
+    local vp = cam.ViewportSize
+    local cx, cy = vp.X * 0.5, vp.Y * 0.5
+    local fov = Cfg.MBFOV
+    local maxDist = Cfg.MBMaxDistance
+    local wantPart = Cfg.MBTargetPart
+    local modeFov = Cfg.MBTargetMode == "FOV"
+    local bestScore, bestModel, bestPart, bestPos, bestRootPos
+
+    local function consider(model)
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then return end
+        local part = resolveAimPart(model, wantPart)
+        if not part or part.Parent == nil then return end
+        local aimPos = part.Position
+        local dx, dy, dz = aimPos.X - camPos.X, aimPos.Y - camPos.Y, aimPos.Z - camPos.Z
+        local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if dist < 1 or dist > maxDist then return end
+        local sp = cam:WorldToViewportPoint(aimPos)
+        if sp.Z <= 0 then return end
+        local sdx, sdy = sp.X - cx, sp.Y - cy
+        local screenDist = math.sqrt(sdx * sdx + sdy * sdy)
+        if modeFov and screenDist > fov then return end
+        local score = modeFov and screenDist or dist
+        if bestScore and score >= bestScore then return end
+        bestScore = score
+        bestModel, bestPart, bestPos = model, part, aimPos
+        local root = model:FindFirstChild("HumanoidRootPart")
+        if root and root:IsA("BasePart") then
+            bestRootPos = root.Position
+        else
+            bestRootPos = aimPos
+        end
+    end
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.UserId ~= LocalPlayer.UserId then
+            local skip = Cfg.MBTeamCheck and areTeammates(plr, now)
+            if not skip then
+                local char = plr.Character
+                if char then consider(char) end
+            end
+        end
+    end
+
+    if Cfg.MBTargetNPCs then
+        local limit = math.min(#npcHumanoids, MAX_AIM_NPCS)
+        for i = 1, limit do
+            local model = npcHumanoids[i]
+            if model.Parent ~= nil then consider(model) end
+        end
+    end
+
+    if not bestModel then return nil end
+
+    local aimPos = bestPos
+    if Cfg.MBLead and Cfg.MBLeadScale > 0 then
+        local vel = mbEstimateVelocity(bestModel, bestRootPos, now)
+        if vel.Magnitude > 0.5 then
+            local dist = (bestPos - camPos).Magnitude
+            local eta = dist / math.max(50, Cfg.MBBulletSpeed)
+            local lead = vel * eta * (Cfg.MBLeadScale / 100)
+            local lm = lead.Magnitude
+            if lm > MB_MAX_LEAD then lead = lead * (MB_MAX_LEAD / lm) end
+            aimPos = bestPos + lead
+        end
+    else
+        mbVelCache[bestModel] = { pos = bestRootPos, at = now, vel = Vector3.zero }
+    end
+
+    return aimPos, bestPart, bestModel
+end
+
+-- Magic Bullet FOV circle ----------------------------------------------------------------------------------------------
+local mbFovDrawing, mbFovFrame, mbFovFrameGui
+local mbFovLastPos, mbFovLastRadius
+
+local function mbEnsureFovVisual()
+    if mbFovDrawing or mbFovFrame then return end
+    if Drawing and Drawing.new then
+        local ok, circle = pcall(function()
+            local c = Drawing.new("Circle")
+            c.Color = Color3.fromRGB(255, 255, 255)
+            c.Thickness = 1.5
+            c.Transparency = 0.85
+            c.Filled = false
+            c.NumSides = 48
+            c.Visible = false
+            return c
+        end)
+        if ok and circle then
+            mbFovDrawing = circle
+            return
+        end
+    end
+    local parent
+    if gethui then
+        local ok, h = pcall(gethui)
+        if ok and h then parent = h end
+    end
+    if not parent then parent = LocalPlayer:FindFirstChild("PlayerGui") end
+    if not parent then return end
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "Library_Universal_MBFOV"
+    gui.IgnoreGuiInset = true
+    gui.ResetOnSpawn = false
+    gui.DisplayOrder = 998
+    gui.Parent = parent
+    local frame = Instance.new("Frame")
+    frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    frame.BackgroundTransparency = 1
+    frame.BorderSizePixel = 0
+    frame.Visible = false
+    frame.Parent = gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = frame
+    local stroke = Instance.new("UIStroke")
+    stroke.Thickness = 1.5
+    stroke.Color = Color3.fromRGB(255, 255, 255)
+    stroke.Transparency = 0.15
+    stroke.Parent = frame
+    mbFovFrameGui = gui
+    mbFovFrame = frame
+end
+
+local function mbUpdateFovVisual(cam)
+    local show = cam ~= nil and Cfg.MBEnabled and Cfg.MBShowFOV and not Library.Unloaded
+    if show then mbEnsureFovVisual() end
+    if mbFovDrawing then
+        if mbFovDrawing.Visible ~= show then mbFovDrawing.Visible = show end
+        if show then
+            local vp = cam.ViewportSize
+            local cx, cy = vp.X * 0.5, vp.Y * 0.5
+            if mbFovLastPos == nil or mbFovLastPos.X ~= cx or mbFovLastPos.Y ~= cy then
+                mbFovLastPos = Vector2.new(cx, cy)
+                mbFovDrawing.Position = mbFovLastPos
+            end
+            if mbFovLastRadius ~= Cfg.MBFOV then
+                mbFovLastRadius = Cfg.MBFOV
+                mbFovDrawing.Radius = Cfg.MBFOV
+            end
+        end
+    end
+    if mbFovFrame then
+        if mbFovFrameGui and mbFovFrameGui.Parent == nil then
+            mbFovFrameGui = nil
+            mbFovFrame = nil
+            return
+        end
+        if mbFovFrame.Visible ~= show then mbFovFrame.Visible = show end
+        if show then
+            local vp = cam.ViewportSize
+            local diameter = math.max(2, math.floor(Cfg.MBFOV * 2))
+            mbFovFrame.Position = UDim2.fromOffset(math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5))
+            mbFovFrame.Size = UDim2.fromOffset(diameter, diameter)
+        end
+    end
+end
+
+-- Magic Bullet hooks ---------------------------------------------------------------------------------------------------
+local rawHookMethod = hookmetamethod
+local rawGetNamecallMethod = getnamecallmethod
+local rawNewCclosure = newcclosure
+local rawGetRawMetatable = getrawmetatable
+local rawSetReadonly = setreadonly
+
+local function mbWrap(fn)
+    if type(rawNewCclosure) == "function" then
+        local ok, res = pcall(rawNewCclosure, fn)
+        if ok and type(res) == "function" then return res end
+    end
+    return fn
+end
+
+local mbOldNamecall, mbOldIndex
+
+local MB_WEAPON_WORDS = {
+    "fire", "shoot", "shot", "bullet", "projectile", "attack", "hit", "damage",
+    "ray", "beam", "arrow", "cast", "throw", "blast", "gun", "weapon", "punch",
+    "swing", "strike", "slash", "combat", "sword", "melee", "click", "trigger",
+    "snipe", "launch", "knife", "stab", "slice",
+}
+local MB_BLOCK_WORDS = {
+    "teleport", "move", "walk", "sprint", "jump", "dash", "position", "cframe",
+    "vel", "speed", "cam", "view", "chat", "buy", "sell", "trade", "purchase",
+    "claim", "inventory", "equip", "shop", "coin", "cash", "gem", "admin",
+    "kick", "ban", "report", "friend", "party", "team", "join", "leave",
+    "gamepass", "prompt", "music", "sound", "emote", "dance", "anim",
+    "respawn", "checkpoint", "stage", "level", "mouse", "hitscan",
+}
+
+local function mbHasWord(s, list)
+    s = string.lower(s)
+    for i = 1, #list do
+        if string.find(s, list[i], 1, true) then return true end
+    end
+    return false
+end
+
+local function mbRemoteIsWeapon(name)
+    if mbHasWord(name, MB_BLOCK_WORDS) then return false end
+    return mbHasWord(name, MB_WEAPON_WORDS)
+end
+
+local function mbArgsLookLikeFire(packed)
+    local n = math.min(packed.n, 3)
+    for i = 1, n do
+        local v = packed[i]
+        if typeof(v) == "string" and mbRemoteIsWeapon(v) then
+            return true
+        end
+    end
+    return false
+end
+
+local function mbShouldRewrite(remote, packed)
+    if Cfg.MBRemoteMode == "All remotes" then return true end
+    local ok, name = pcall(function() return remote.Name end)
+    if ok and type(name) == "string" and mbRemoteIsWeapon(name) then
+        return true
+    end
+    return mbArgsLookLikeFire(packed)
+end
+
+local function mbNearLocalCharacter(pos)
+    local ch = LocalPlayer.Character
+    if not ch then return false end
+    local n = 0
+    for _, d in ipairs(ch:GetChildren()) do
+        if d:IsA("BasePart") then
+            n += 1
+            if n > 30 then break end
+            if (d.Position - pos).Magnitude <= MB_ORIGIN_CHAR_RADIUS then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function mbRewriteInstance(inst, aimPart, aimModel)
+    if inst == nil or aimModel == nil then return nil end
+    local lpChar = LocalPlayer.Character
+    if lpChar then
+        if inst == lpChar then return nil end
+        local okd, desc = pcall(function() return inst:IsDescendantOf(lpChar) end)
+        if okd and desc then return nil end
+    end
+    local isModelChar = inst:IsA("Model") and inst:FindFirstChildOfClass("Humanoid") ~= nil
+    if inst == aimModel or isModelChar or inst:IsA("Humanoid") then
+        if inst:IsA("Model") then return aimModel end
+        if inst:IsA("Humanoid") then return aimModel:FindFirstChildOfClass("Humanoid") or inst end
+        if inst:IsA("BasePart") then return aimPart end
+        return nil
+    end
+    if inst:IsA("BasePart") or inst:IsA("Accessory") or inst:IsA("Accoutrement") then
+        if inst:IsDescendantOf(aimModel) then return aimPart end
+        local cur = inst
+        for _ = 1, 10 do
+            cur = cur.Parent
+            if cur == nil or cur == Workspace then return nil end
+            if cur:IsA("Model") and cur:FindFirstChildOfClass("Humanoid") then
+                return aimPart
+            end
+        end
+    end
+    return nil
+end
+
+local function mbRewriteFireArgs(origin, camPos, aimPos, aimPart, aimModel)
+    local cam = Workspace.CurrentCamera
+    if not cam then return nil end
+    local vp = cam.ViewportSize
+    local spAim = cam:WorldToViewportPoint(aimPos)
+    local out = {}
+    local changed = false
+    for i = 1, origin.n do
+        local v = origin[i]
+        local tv = typeof(v)
+        if tv == "Vector3" then
+            local mag = v.Magnitude
+            if mag > 0.001 then
+                if mag <= 3 then
+                    local dir = aimPos - camPos
+                    if dir.Magnitude > 0.01 then
+                        out[i] = dir.Unit * mag
+                        changed = true
+                    else
+                        out[i] = v
+                    end
+                elseif (v - camPos).Magnitude > MB_ORIGIN_RADIUS and not mbNearLocalCharacter(v) then
+                    out[i] = aimPos
+                    changed = true
+                else
+                    out[i] = v
+                end
+            else
+                out[i] = v
+            end
+        elseif tv == "CFrame" then
+            out[i] = CFrame.new(aimPos) * (v - v.Position)
+            changed = true
+        elseif tv == "Vector2" then
+            if spAim.Z > 0 and v.X >= 0 and v.Y >= 0 and v.X <= vp.X and v.Y <= vp.Y then
+                out[i] = Vector2.new(spAim.X, spAim.Y)
+                changed = true
+            else
+                out[i] = v
+            end
+        elseif tv == "Instance" and Cfg.MBRewriteInstances then
+            local r = mbRewriteInstance(v, aimPart, aimModel)
+            if r then
+                out[i] = r
+                changed = true
+            else
+                out[i] = v
+            end
+        else
+            out[i] = v
+        end
+    end
+    if not changed then return nil end
+    out.n = origin.n
+    return out
+end
+
+local function mbRewriteRaycall(method, self, ...)
+    if self ~= Workspace then return nil end
+    local cam = Workspace.CurrentCamera
+    if not cam or not mbAimPos then return nil end
+    local camPos = cam.CFrame.Position
+    local args = table.pack(...)
+    if method == "Raycast" then
+        local origin = args[1]
+        local direction = args[2]
+        if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then return nil end
+        if (origin - camPos).Magnitude > MB_RAY_RADIUS then return nil end
+        local dir = mbAimPos - origin
+        if dir.Magnitude < 0.1 then return nil end
+        local range = math.max(direction.Magnitude, dir.Magnitude + 1)
+        args[2] = dir.Unit * range
+        return args
+    elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
+        local ray = args[1]
+        if typeof(ray) ~= "Ray" then return nil end
+        if (ray.Origin - camPos).Magnitude > MB_RAY_RADIUS then return nil end
+        local dir = mbAimPos - ray.Origin
+        if dir.Magnitude < 0.1 then return nil end
+        local range = math.max(ray.Direction.Magnitude, dir.Magnitude + 1)
+        args[1] = Ray.new(ray.Origin, dir.Unit * range)
+        return args
+    end
+    return nil
+end
+
+local function mbMouseRedirect(key, fallback)
+    if mbIsActive() and Cfg.MBSilentAim and mbAimPos and mbRollHit() then
+        local cam = Workspace.CurrentCamera
+        if cam then
+            local camPos = cam.CFrame.Position
+            if key == "Hit" then
+                local look = mbAimPos - camPos
+                if look.Magnitude > 0.01 then
+                    local cf = CFrame.lookAt(camPos, mbAimPos)
+                    return cf - cf.Position + mbAimPos
+                end
+            elseif key == "Target" then
+                if mbAimPart then return mbAimPart end
+            elseif key == "TargetSurface" then
+                return Enum.NormalId.Front
+            elseif key == "UnitRay" then
+                local dir = mbAimPos - camPos
+                if dir.Magnitude > 0.05 then
+                    return Ray.new(camPos, dir.Unit * 1000)
+                end
+            end
+        end
+    end
+    return fallback(key)
+end
+
+local function mbNamecallHook(self, ...)
+    if not mbIsActive() then
+        return mbOldNamecall(self, ...)
+    end
+    local method = rawGetNamecallMethod()
+    if method == "FireServer" or method == "InvokeServer" then
+        if Cfg.MBMagicBullet and mbAimPos and mbRollHit() then
+            local args = table.pack(...)
+            if mbShouldRewrite(self, args) then
+                local cam = Workspace.CurrentCamera
+                if cam then
+                    local ok, rewritten = pcall(mbRewriteFireArgs, args, cam.CFrame.Position, mbAimPos, mbAimPart, mbAimModel)
+                    if ok and rewritten then
+                        return mbOldNamecall(self, table.unpack(rewritten, 1, rewritten.n))
+                    end
+                end
+            end
+        end
+        return mbOldNamecall(self, ...)
+    elseif method == "Raycast" or method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
+        if Cfg.MBSilentAim and mbAimPos and mbRollHit() then
+            local ok, rewritten = pcall(mbRewriteRaycall, method, self, ...)
+            if ok and rewritten then
+                return mbOldNamecall(self, table.unpack(rewritten, 1, rewritten.n))
+            end
+        end
+        return mbOldNamecall(self, ...)
+    elseif method == "ViewportPointToRay" or method == "ScreenPointToRay" then
+        if Cfg.MBSilentAim and mbAimPos and mbRollHit() then
+            local cam = Workspace.CurrentCamera
+            if cam and self == cam then
+                local camPos = cam.CFrame.Position
+                local dir = mbAimPos - camPos
+                if dir.Magnitude > 0.05 then
+                    return Ray.new(camPos, dir.Unit * 1000)
+                end
+            end
+        end
+        return mbOldNamecall(self, ...)
+    end
+    return mbOldNamecall(self, ...)
+end
+
+local function mbIndexHook(self, key)
+    if self == mouse and (key == "Hit" or key == "Target" or key == "TargetSurface" or key == "UnitRay") then
+        return mbMouseRedirect(key, function(k) return mbOldIndex(self, k) end)
+    end
+    return mbOldIndex(self, key)
+end
+
+local function mbInstallHooks()
+    if type(rawHookMethod) == "function" then
+        if type(rawGetNamecallMethod) == "function" then
+            pcall(function()
+                mbOldNamecall = rawHookMethod(game, "__namecall", mbWrap(mbNamecallHook))
+            end)
+        end
+        pcall(function()
+            mbOldIndex = rawHookMethod(game, "__index", mbWrap(mbIndexHook))
+        end)
+    end
+    if type(rawGetRawMetatable) == "function" and type(rawSetReadonly) == "function" then
+        pcall(function()
+            local mmt = rawGetRawMetatable(mouse)
+            if mmt == nil then return end
+            local gameMt = rawGetRawMetatable(game)
+            if gameMt ~= nil and rawequal(mmt, gameMt) then return end
+            local oldMouseIndex = rawget(mmt, "__index")
+            if type(oldMouseIndex) ~= "function" then return end
+            rawSetReadonly(mmt, false)
+            mmt.__index = mbWrap(function(self, key)
+                return mbMouseRedirect(key, function(k) return oldMouseIndex(self, k) end)
+            end)
+            rawSetReadonly(mmt, true)
+        end)
+    end
+end
+mbInstallHooks()
+
+-- Magic Bullet: projectile tracking ------------------------------------------------------------------------------------
+local MB_MAX_PART_SIZE = 12
+local MB_TRACK_LIFETIME = 4
+local MB_MAX_TRACKED = 96
+
+local mbTrackedBullets = {}
+local mbWatched = {}
+local mbPending = {}
+local mbTrackedCount = 0
+
+local function mbExcludedPart(part)
+    if part:FindFirstAncestorWhichIsA("Tool") ~= nil then return true end
+    if part:FindFirstAncestorWhichIsA("Accoutrement") ~= nil then return true end
+    local cam = Workspace.CurrentCamera
+    if cam and part:IsDescendantOf(cam) then return true end
+    for _, p in ipairs(Players:GetPlayers()) do
+        local ch = p.Character
+        if ch and part:IsDescendantOf(ch) then return true end
+    end
+    return false
+end
+
+local function mbOnDescendantAdded(inst)
+    if not Cfg.MBEnabled or not Cfg.MBBulletTrack or Library.Unloaded then return end
+    if not inst:IsA("BasePart") then return end
+    if #mbPending >= 200 then return end
+    mbPending[#mbPending + 1] = inst
+end
+
+local function mbUpdateBullets(now, cam, aimPos, dt)
+    local camPos = cam.CFrame.Position
+    local radius = Cfg.MBTrackRadius
+
+    if #mbPending > 0 then
+        local batch = mbPending
+        mbPending = {}
+        for i = 1, #batch do
+            local part = batch[i]
+            if part.Parent ~= nil and mbTrackedBullets[part] == nil and mbWatched[part] == nil and not mbExcludedPart(part) then
+                local sz = part.Size
+                if math.max(sz.X, sz.Y, sz.Z) <= MB_MAX_PART_SIZE then
+                    local dist = (part.Position - camPos).Magnitude
+                    if dist <= radius then
+                        if part.Anchored then
+                            mbWatched[part] = { pos = part.Position, at = now }
+                        elseif mbTrackedCount < MB_MAX_TRACKED then
+                            mbTrackedBullets[part] = { expires = now + MB_TRACK_LIFETIME, origin = part.Position, born = now }
+                            mbTrackedCount += 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    for part, w in pairs(mbWatched) do
+        if part.Parent == nil or now - w.at > 0.75 then
+            mbWatched[part] = nil
+        elseif (part.Position - w.pos).Magnitude > 0.6 then
+            mbWatched[part] = nil
+            if mbTrackedCount < MB_MAX_TRACKED then
+                mbTrackedBullets[part] = { expires = now + MB_TRACK_LIFETIME, origin = part.Position, born = now }
+                mbTrackedCount += 1
+            end
+        end
+    end
+
+    for part, tb in pairs(mbTrackedBullets) do
+        local pos = part.Position
+        local dead = part.Parent == nil or now > tb.expires or (pos - camPos).Magnitude > radius * 2.5
+        if not dead and mbExcludedPart(part) then dead = true end
+        if dead then
+            mbTrackedBullets[part] = nil
+            mbTrackedCount -= 1
+        elseif aimPos then
+            local dir = aimPos - pos
+            local d = dir.Magnitude
+            if d > 0.05 then
+                local unit = dir / d
+                local speed = Cfg.MBBulletSpeed
+                if part.Anchored then
+                    local step = math.min(d, speed * dt)
+                    part.CFrame = part.CFrame + unit * step
+                else
+                    local cur = part.AssemblyLinearVelocity.Magnitude
+                    if cur > speed then speed = cur end
+                    part.AssemblyLinearVelocity = unit * speed
+                end
+            end
+        end
+    end
+end
+
+local function mbClearBullets()
+    mbTrackedBullets = {}
+    mbWatched = {}
+    mbPending = {}
+    mbTrackedCount = 0
+end
+
+-- Magic Bullet main loop -----------------------------------------------------------------------------------------------
+local function mbRender(dt)
+    if Library.Unloaded then return end
+    local now = os.clock()
+    local cam = Workspace.CurrentCamera
+    if not Cfg.MBEnabled or not cam then
+        mbAimPos, mbAimPart, mbAimModel = nil, nil, nil
+        mbFrameHitOK = false
+        mbUpdateFovVisual(nil)
+        if mbTrackedCount > 0 or next(mbWatched) ~= nil or #mbPending > 0 then mbClearBullets() end
+        return
+    end
+    mbUpdateFovVisual(cam)
+    ensureNpcScan(now, cam.CFrame.Position)
+
+    if mbIsActive() then
+        mbFrameHitOK = Cfg.MBHitChance >= 100 or (math.random() * 100 <= Cfg.MBHitChance)
+        local aimPos, part, model = mbPickTarget(cam, now)
+        mbAimPos, mbAimPart, mbAimModel = aimPos, part, model
+    else
+        mbFrameHitOK = false
+        mbAimPos, mbAimPart, mbAimModel = nil, nil, nil
+    end
+
+    if Cfg.MBBulletTrack then
+        local step = math.clamp(tonumber(dt) or 0.016, 0, 0.1)
+        mbUpdateBullets(now, cam, mbAimPos, step)
+    elseif mbTrackedCount > 0 or next(mbWatched) ~= nil or #mbPending > 0 then
+        mbClearBullets()
+    end
+end
+
 -- Wiring ---------------------------------------------------------------------------------------------------------------
 local conns = {}
+table.insert(conns, RunService.RenderStepped:Connect(mbRender))
+table.insert(conns, Workspace.DescendantAdded:Connect(mbOnDescendantAdded))
 table.insert(conns, RunService.RenderStepped:Connect(espRender))
 table.insert(conns, UIS.InputBegan:Connect(function(input)
     if Library.Unloaded then return end
@@ -1873,6 +2615,21 @@ end))
 table.insert(conns, UIS.InputEnded:Connect(function(input)
     if inputMatchesKey(input, bindKeyName()) then
         holdingKey = false
+    end
+end))
+table.insert(conns, UIS.InputBegan:Connect(function(input)
+    if Library.Unloaded then return end
+    if UIS:GetFocusedTextBox() then return end
+    if inputMatchesKey(input, mbBindKeyName()) then
+        mbHoldingKey = true
+        if Cfg.MBActivation == "Toggle key" then
+            mbToggledOn = not mbToggledOn
+        end
+    end
+end))
+table.insert(conns, UIS.InputEnded:Connect(function(input)
+    if inputMatchesKey(input, mbBindKeyName()) then
+        mbHoldingKey = false
     end
 end))
 table.insert(conns, Players.PlayerAdded:Connect(function(plr)
@@ -1915,6 +2672,18 @@ Library:OnUnload(function()
     teamCache = {}
     npcHumanoids = {}
     npcProps = {}
+    mbClearBullets()
+    mbVelCache = {}
+    mbAimPos, mbAimPart, mbAimModel = nil, nil, nil
+    if mbFovDrawing then
+        pcall(function() mbFovDrawing:Remove() end)
+        mbFovDrawing = nil
+    end
+    if mbFovFrameGui then
+        pcall(function() mbFovFrameGui:Destroy() end)
+        mbFovFrameGui = nil
+        mbFovFrame = nil
+    end
     if frameGui then
         pcall(function() frameGui:Destroy() end)
         frameGui = nil
