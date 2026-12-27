@@ -345,7 +345,12 @@ local function applySettings(data)
     return applied
 end
 
-local ConfigBox = AimTab:AddGroupbox({ Name = "Config", Side = "Left" })
+local settingsTab
+for _, tb in ipairs(Window.Tabs or {}) do
+    if tb.IsSettings then settingsTab = tb end
+end
+local ConfigBox = (settingsTab or AimTab):AddGroupbox({ Name = "Config", Side = "Left" })
+ConfigBox:AddLabel({ Text = "Save or load every option: ESP, Aimbot, Magic Bullet, theme and controls.", DoesWrap = true })
 ConfigBox:AddButton({ Text = "Save settings", Func = function()
     local ok, res = pcall(function()
         local payload = ConfigService:JSONEncode({ version = 1, settings = collectSettings() })
