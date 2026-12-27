@@ -2769,7 +2769,7 @@ end)
 
 
 -- Magic Bullet: projectile tracking ------------------------------------------------------------------------------------
-local MB_MAX_PART_SIZE = 30
+local MB_MAX_PART_SIZE = 12
 local MB_TRACK_LIFETIME = 4
 local MB_MAX_TRACKED = 128
 local MB_RENDER_NAME = "Universal_MB_Render"
@@ -2779,14 +2779,49 @@ local mbWatched = {}
 local mbPending = {}
 local mbTrackedCount = 0
 
+local function mbIsBodyPartName(name)
+    return name == "HumanoidRootPart" or name == "Head" or BODY_NAMES[name] == true
+end
+
 local function mbExcludedPart(part)
+    if not part:IsA("BasePart") then return true end
     if part:FindFirstAncestorWhichIsA("Tool") ~= nil then return true end
     if part:FindFirstAncestorWhichIsA("Accoutrement") ~= nil then return true end
+    if part:FindFirstAncestorWhichIsA("Accessory") ~= nil then return true end
     local cam = Workspace.CurrentCamera
     if cam and part:IsDescendantOf(cam) then return true end
+    if mbIsBodyPartName(part.Name) then return true end
+    -- Any player character (including local player) is off limits.
     for _, p in ipairs(Players:GetPlayers()) do
         local ch = p.Character
         if ch and part:IsDescendantOf(ch) then return true end
+    end
+    -- Never touch character rigs that are not yet attached to Player.Character:
+    -- walk ancestors and bail on any Model carrying a Humanoid or root part.
+    local anc = part.Parent
+    local depth = 0
+    while anc ~= nil and anc ~= Workspace and depth < 8 do
+        depth += 1
+        if anc:IsA("Model") then
+            local hum = anc:FindFirstChildOfClass("Humanoid")
+            local root = anc:FindFirstChild("HumanoidRootPart")
+            if hum ~= nil or root ~= nil then return true end
+        end
+        anc = anc.Parent
+    end
+    -- If the part is welded/constrained to a character part, skip it too.
+    local okRoot, rootPart = pcall(function() return part.AssemblyRootPart end)
+    if okRoot and rootPart ~= nil and rootPart ~= part then
+        if mbIsBodyPartName(rootPart.Name) then return true end
+        local rootAnc = rootPart.Parent
+        local d2 = 0
+        while rootAnc ~= nil and rootAnc ~= Workspace and d2 < 8 do
+            d2 += 1
+            if rootAnc:IsA("Model") and rootAnc:FindFirstChildOfClass("Humanoid") ~= nil then
+                return true
+            end
+            rootAnc = rootAnc.Parent
+        end
     end
     return false
 end
@@ -2794,6 +2829,7 @@ end
 local function mbOnDescendantAdded(inst)
     if not Cfg.MBEnabled or not Cfg.MBBulletTrack or Library.Unloaded then return end
     if not inst:IsA("BasePart") then return end
+    if mbIsBodyPartName(inst.Name) then return end
     if #mbPending >= 300 then return end
     mbPending[#mbPending + 1] = inst
 end
@@ -2809,7 +2845,8 @@ local function mbUpdateBullets(now, cam, aimPos, dt)
             local part = batch[i]
             if part.Parent ~= nil and mbTrackedBullets[part] == nil and mbWatched[part] == nil and not mbExcludedPart(part) then
                 local sz = part.Size
-                if math.max(sz.X, sz.Y, sz.Z) <= MB_MAX_PART_SIZE then
+                local maxDim = math.max(sz.X, sz.Y, sz.Z)
+                if maxDim <= MB_MAX_PART_SIZE and not (part.Anchored and maxDim > 4) then
                     local dist = (part.Position - camPos).Magnitude
                     if dist <= radius then
                         if part.Anchored then
@@ -2825,7 +2862,7 @@ local function mbUpdateBullets(now, cam, aimPos, dt)
     end
 
     for part, w in pairs(mbWatched) do
-        if part.Parent == nil or now - w.at > 1.2 then
+        if part.Parent == nil or now - w.at > 1.2 or mbExcludedPart(part) then
             mbWatched[part] = nil
         elseif (part.Position - w.pos).Magnitude > 0.25 then
             mbWatched[part] = nil
@@ -2893,9 +2930,6 @@ local function mbRender(dt)
     else
         mbFrameHitOK = false
         mbAimPos, mbAimPart, mbAimModel = nil, nil, nil
-        if Cfg.MBBulletTrack then
-            steeringPos = mbPickTarget(cam, now)
-        end
     end
 
     if Cfg.MBBulletTrack then
