@@ -1,6 +1,6 @@
-# universal — ESP + Aimbot (one script)
+# universal — ESP + Aimbot + Magic Bullet (one script)
 
-Universal Roblox ESP and Aimbot in a single script, built on `gui-library` (iOS 26 liquid glass UI). No game-specific offsets — reads live Players, NPCs, Humanoids and the active Camera, so it works across most places.
+Universal Roblox all-in-one: ESP, Aimbot and Magic Bullet (silent aim + remote rewrite + bullet track) in a single script, built on `gui-library` (iOS 26 liquid glass UI). No game-specific offsets.
 
 ## Load
 
@@ -14,20 +14,17 @@ Fetches `gui-library` read-only from its own repo (never modified):
 https://raw.githubusercontent.com/kirty65/gui-library/main/gui_library.lua
 ```
 
-## What's inside
+## Tabs
 
-One window with two tabs (plus the library's built-in Settings tab): **ESP** and **Aimbot**.
+One window, three tabs plus the library's built-in Settings tab: **ESP**, **Aimbot**, **Magic Bullet**.
 
 ### ESP tab
 
 | Control | Default | Notes |
 |---|---|---|
-| Enable ESP | off | keypicker `ESP_Key`, default `RightControl` |
+| Enable ESP + key | off | keypicker `ESP_Key`, default `RightControl` |
 | Team check | on | full team signature (Team object, attributes, Value objects, TeamColor) |
-| Box | on | body parts only — tools, accessories and effect parts excluded |
-| Health bar | on | |
-| Name | on | `[prop]` / `[npc]` / `[npc prop]` suffix |
-| Distance | on | studs |
+| Box / Health bar / Name / Distance | on | body parts only — tools, accessories, effect parts excluded |
 | Tracer | off | |
 | Auto reset | on | 1 s refresh + CharacterAdded/Removing + fallback ScreenGui rebuild |
 | Health colouring / Team colouring | off | |
@@ -35,21 +32,17 @@ One window with two tabs (plus the library's built-in Settings tab): **ESP** and
 | Update rate | 60 FPS | 30 / 60 / 120 |
 | Reset ESP | — | manual rebuild |
 
-Always on, no toggles:
-
-- **Prop / hide-and-seek detection** — name, attributes, tags, child Value objects, bounded depth-3 scan. Morphed players get an amber box around the whole prop model.
-- **NPC tracking** — live Humanoid NPCs (violet) and tagged/attributed prop-form NPCs (pink). Bounded BFS, nearest 36.
+Always on, no toggles: **prop / hide-and-seek detection** (amber box, name/attribute/tag/child-value matching, depth-3 scan) and **NPC tracking** (violet live Humanoid NPCs, pink prop-form NPCs, nearest 36).
 
 ### Aimbot tab
 
 | Control | Default | Notes |
 |---|---|---|
-| Enable aimbot | off | keypicker `Aim_Key`, default `MB2` |
+| Enable aimbot + key | off | keypicker `Aim_Key`, default `MB2` |
 | Activation | Hold key | Hold key / Toggle key / Always |
-| Team check | on | same signature as ESP |
-| Target NPCs | on | nearest 24 Humanoid NPCs |
-| Wall check | off | raycast from camera to target part, characters/NPCs excluded |
-| Show FOV circle | on | Drawing circle, ScreenGui fallback |
+| Team check / Target NPCs | on | nearest 24 Humanoid NPCs |
+| Wall check | off | raycast, characters/NPCs excluded |
+| Show FOV circle | on | |
 | Target mode | FOV | FOV / Distance |
 | Target part | Head | Head / Body / HumanoidRootPart |
 | FOV radius | 160 px | 10–800 |
@@ -57,13 +50,38 @@ Always on, no toggles:
 | Aim method | Camera CFrame | Camera CFrame / Mouse move |
 | Smoothness | 8 | 1–100 |
 
-## Notes
+### Magic Bullet tab
 
-- **Camera CFrame** runs on `BindToRenderStep` after the game camera. Games that override the camera in their own `RenderStepped` may fight it — switch Aim method to **Mouse move** for those.
-- **Mouse move** needs `mousemoverel` in the executor; the script notifies once if it is missing.
-- Custom team storage: extend `TEAM_ATTRS` / `TEAM_VALUE_NAMES` in `universal.lua`.
-- Unload removes every connection, renderer, FOV visual and teardown is ordered.
-- `RightShift` hides the menu (library default).
+| Control | Default | Notes |
+|---|---|---|
+| Enable magic bullet + key | off | keypicker `MB_Key`, default `MB2` |
+| Activation | Hold key | Hold key / Toggle key / Always |
+| Hit chance | 100 % | rolled once per frame; all layers agree |
+| Team check / Target NPCs | on | |
+| Show FOV circle | on | separate circle from the aimbot's |
+| Silent aim (mouse / ray hooks) | on | `mouse.Hit` / `Target` / `TargetSurface` / `UnitRay`, `ViewportPointToRay` / `ScreenPointToRay`, `Workspace:Raycast` / `FindPartOnRay*` from camera origin |
+| Magic bullet (remote rewrite) | on | `FireServer` / `InvokeServer` target args rewritten |
+| Remote scope | Weapon remotes | Weapon remotes / All remotes |
+| Retarget character instances | on | character / Humanoid / body-part args swapped to the target |
+| Bullet track (steer projectiles) | on | unanchored steered by velocity, anchored movers by CFrame |
+| Track radius | 400 studs | 50–2000 |
+| Target mode / Target part | FOV / Head | same options as aimbot |
+| FOV radius / Max distance | 160 px / 500 | |
+| Lead prediction + Lead amount | on / 100 % | per-target smoothed root velocity |
+| Projectile speed | 600 studs/s | lead time and steer speed |
+
+**How Magic Bullet lands:**
+- **Silent aim** — while active, `mouse.Hit` returns the target position, `mouse.Target` the target part, `mouse.UnitRay` a ray from the camera. Camera rays and `Workspace` raycasts originating within 5 studs of the camera are redirected at the target.
+- **Remote rewrite** — outgoing weapon remote calls: position `Vector3` (>3 magnitude, farther than 15 studs from camera and 8 studs from your character) → target position; small `Vector3` (≤3) → direction to target, length preserved; `CFrame` → target position with rotation; `Vector2` in viewport → target screen point; target character `Instance` → target part/model. Weapon remotes = name contains a weapon keyword (fire, shoot, bullet, projectile, attack, hit, damage, ray, beam, gun, weapon, punch, swing, slash, cast, throw, blast, etc.) and not a blocked word (teleport, move, jump, chat, buy, shop, team, inventory, etc.). Generic remotes carrying a weapon string in the first three args also match. "All remotes" rewrites everything fired while active.
+- **Bullet track** — new BaseParts (max dimension 12 studs) via `Workspace.DescendantAdded`; unanchored steered with `AssemblyLinearVelocity`, anchored watched for movement then moved by CFrame. Max 96 tracked, 4 s lifetime, radius-bounded.
+
+## Bench notes
+
+- Aimbot and Magic Bullet both default to `MB2`. If both are enabled, holding MB2 runs both (camera aim + rewritten shots). Change `Aim_Key` or `MB_Key` in the keypicker to separate them.
+- Client-side only. Games that validate hits **server-side** (server raycast, distance checks, rate limits) cannot be beaten from the client — remote rewrite lands where the game trusts client targets; bullet track lands on client-physics projectiles.
+- `hookmetamethod`, `getnamecallmethod`, `newcclosure`, `getrawmetatable`, `setreadonly` are guarded; a missing one disables that layer only.
+- Camera CFrame mode can fight games that override the camera in their own `RenderStepped` — switch Aim method to Mouse move for those.
+- `Library:OnUnload` disconnects everything, removes all FOV visuals and clears caches/tracked bullets.
 
 ## Files
 
