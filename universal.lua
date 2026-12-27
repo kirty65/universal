@@ -11,7 +11,8 @@
 
     Tabs: Aim (camera-safe aim + silent packet engine), Trigger (trigger bot with
     reaction delay), ESP (players + bots/npcs), Misc (Anti-AFK, grass off, crates off,
-    potato mode), plus the built-in Settings tab with Save/Load config.
+    potato mode), Hub (37 open-source scripts curated from rscripts.net, credit on
+    every button), plus the built-in Settings tab with Save/Load config.
 
     ESP: body-part-only box (tools / accessories / slap handles excluded), prop /
     hide-and-seek detection always on (name, attributes, tags, child values,
@@ -382,6 +383,87 @@ do
     MiscPerf:AddToggle("Misc_CratesOff", { Text = "Crates off", Default = false }):OnChanged(function(v) Cfg.MiscCratesOff = v == true end)
     MiscPerf:AddToggle("Misc_Potato", { Text = "Potato mode", Default = false }):OnChanged(function(v) Cfg.MiscPotato = v == true end)
     MiscPerf:AddLabel({ Text = "Grass off / Crates off hide matching workspace parts; Potato mode drops render quality.", DoesWrap = true })
+end
+
+-- Hub: curated open-source scripts from rscripts.net -------------------------------------------------------------------
+do
+    local HubTab = Window:AddTab("Hub")
+    local HubVoxel = HubTab:AddGroupbox({ Name = "Voxel Wars", Side = "Left" })
+    local HubUniv = HubTab:AddGroupbox({ Name = "Universal", Side = "Left" })
+    local HubCombat = HubTab:AddGroupbox({ Name = "Combat / Aim", Side = "Right" })
+    local HubEsp = HubTab:AddGroupbox({ Name = "ESP / Visuals", Side = "Right" })
+    local HubFarm = HubTab:AddGroupbox({ Name = "Autofarm", Side = "Right" })
+
+    HubVoxel:AddLabel({ Text = "olliE Hub — 37 open-source scripts curated from rscripts.net. Every button fetches the source from its rscripts.net raw URL and runs it; author credit sits on the button.", DoesWrap = true })
+
+    local HubEntries = {
+        -- Voxel Wars
+        { Box = HubVoxel, Label = "Voxel Silent Aim — sphro_fizl", Game = "Voxel Wars", Name = "Silent Aim Open Source", Author = "sphro_fizl", URL = "https://rscripts.net/raw/silent-aim-open-source_1794687124796_rGwO5pgGOT.txt" },
+        { Box = HubVoxel, Label = "Silent Aim Keyless — sneakygoober", Game = "Voxel Wars", Name = "Voxel Wars Silent Aim Keyless", Author = "sneakygoober", URL = "https://rscripts.net/raw/voxel-wars-silent-aim-keyless-sneekys-scripts_1797173791985_t1dvhYn1kW.txt" },
+        { Box = HubVoxel, Label = "VoxelWares — Caruno", Game = "Voxel Wars", Name = "VoxelWares", Author = "Caruno", URL = "https://rscripts.net/raw/voxelwares-voxelwars_1796885068659_kjbz9xjgPr.txt" },
+        -- Universal
+        { Box = HubUniv, Label = "Infinite Yield — xyz", Game = "Universal", Name = "Infinite Yield", Author = "xyz", URL = "https://rscripts.net/raw/infinite-yield_1745515193900_pmDR8fLBnH.txt" },
+        { Box = HubUniv, Label = "Hitbox Extender — Axiogenesis", Game = "Universal", Name = "Universal Hitbox Extender", Author = "Axiogenesis", URL = "https://rscripts.net/raw/open-source-universal-hitbox-extender_1797169126953_bXmCHI5jqv.txt" },
+        { Box = HubUniv, Label = "Universal Hitbox v1.1 — YellowGreg", Game = "Universal", Name = "Universal Hitbox v1.1", Author = "YellowGreg", URL = "https://rscripts.net/raw/universal-hitbox-v11-open-source_1759699792647_mQ8bYoeTyy.txt" },
+        { Box = HubUniv, Label = "Chams ESP — dxllz0", Game = "Universal", Name = "Chams ESP Universal", Author = "dxllz0", URL = "https://rscripts.net/raw/open-source-chams-esp-universal_1775307106837_yJ4JPEPL4p.txt" },
+        { Box = HubUniv, Label = "Anti AFK — Luongdaynetroi", Game = "Universal", Name = "Anti AFK Universal", Author = "Luongdaynetroi", URL = "https://rscripts.net/raw/anti-afk-universal_1779340235030_is12Wr4jXV.txt" },
+        { Box = HubUniv, Label = "Anti Stun — isskkauw", Game = "Universal", Name = "Anti Stun Universal", Author = "isskkauw", URL = "https://rscripts.net/raw/anti-stun-open-source-universal_1783417330142_X4hSYCYdcg.txt" },
+        { Box = HubUniv, Label = "Wall Hop — Mops", Game = "Universal", Name = "Wall Hop Universal", Author = "Mops", URL = "https://rscripts.net/raw/wall-hop-universal-open-source_1786699132462_MtjbJPBrcg.txt" },
+        { Box = HubUniv, Label = "Obby Enhancer — ancestrychanged", Game = "Universal", Name = "Universal Obby Enhancer", Author = "ancestrychanged", URL = "https://rscripts.net/raw/universal-obby-enhancer-open-source_1780316201809_NQouem5vYN.txt" },
+        { Box = HubUniv, Label = "Product Faker — anonymousccomm", Game = "Universal", Name = "Universal Product Faker", Author = "anonymousccomm", URL = "https://rscripts.net/raw/universal-product-faker-open-source_1798096487444_SbScYu67gI.txt" },
+        { Box = HubUniv, Label = "Backdoor Scanner — anonymousccomm", Game = "Universal", Name = "Universal Backdoor Scanner", Author = "anonymousccomm", URL = "https://rscripts.net/raw/universal-backdoor-scanner-open-source_1798055822780_yx27KGRLT5.txt" },
+        -- Combat / Aim
+        { Box = HubCombat, Label = "Aimbot+Trigger+ESP — thatoneopensourceguy", Game = "TECHY", Name = "Aimbot + Triggerbot + ESP + No Recoil", Author = "thatoneopensourceguy", URL = "https://rscripts.net/raw/open-source-aimbot-triggerbot-esp-no-recoil_1790896901975_giaQCs3FwL.txt" },
+        { Box = HubCombat, Label = "Axonic Silent Aim [RIVALS] — Axonic", Game = "RIVALS", Name = "Axonic Silent Aim", Author = "Axonic", URL = "https://rscripts.net/raw/axonic-or-silent-aim-open-source_1796162831368_F5SHP90Rgo.txt" },
+        { Box = HubCombat, Label = "Ragebot [RIVALS] — Phemonaz", Game = "RIVALS", Name = "Ragebot OPEN SOURCE", Author = "Phemonaz", URL = "https://rscripts.net/raw/ragebot-open-source_1786915558675_qqid3T8pZQ.txt" },
+        { Box = HubCombat, Label = "Deagle Ragebot — Kapcat7", Game = "Deagle Duels", Name = "Ragebot, Wallbang, Gun Mods", Author = "Kapcat7", URL = "https://rscripts.net/raw/ragebot-wallbang-gun-mods-no-key-open-source_1790434275484_xTTrS3wM8v.txt" },
+        { Box = HubCombat, Label = "Ragebot [Flick] — 090", Game = "Flick", Name = "Open Source Ragebot", Author = "090", URL = "https://rscripts.net/raw/open-source-ragebot_1796687623862_c4ecANHt1Q.txt" },
+        { Box = HubCombat, Label = "Silent Aim [Flick] — Phemonaz", Game = "Flick", Name = "OPEN SOURCE Silent Aim", Author = "Phemonaz", URL = "https://rscripts.net/raw/open-source-silent-aim_1775864437103_8cO8j4ZTb4.txt" },
+        { Box = HubCombat, Label = "SilentAim [Arsenal] — Phemonaz", Game = "Arsenal", Name = "SilentAim OPEN SOURCE", Author = "Phemonaz", URL = "https://rscripts.net/raw/silentaim-open-source_1791753083967_6ft4AVPKQd.txt" },
+        { Box = HubCombat, Label = "Silent Aim [Scoped] — Phemonaz", Game = "Scoped", Name = "Open Source Silent Aim", Author = "Phemonaz", URL = "https://rscripts.net/raw/open-source-silent-aim_1780106048268_c3upWYROW3.txt" },
+        { Box = HubCombat, Label = "Silent Aim [BloxStrike] — sphro_fizl", Game = "BloxStrike", Name = "Silent Aim Open Source", Author = "sphro_fizl", URL = "https://rscripts.net/raw/silent-aim-open-source_1794941320189_HMVIvVS5lP.txt" },
+        { Box = HubCombat, Label = "Silent Aim [S. London] — Phemonaz", Game = "South London Remastered", Name = "Silent Aim OPEN SOURCE", Author = "Phemonaz", URL = "https://rscripts.net/raw/silent-aim-open-source_1787630893199_tsIkfTWQ0v.txt" },
+        { Box = HubCombat, Label = "Silent Aim [Prison Life] — Ginour", Game = "Prison Life", Name = "OPEN SOURCE Silent Aim", Author = "Ginour", URL = "https://rscripts.net/raw/open-source-silent-aim_1796498846277_BccChjhkCm.txt" },
+        -- ESP / Visuals
+        { Box = HubEsp, Label = "Simple ESP [RIVALS] — Dingle", Game = "RIVALS", Name = "Simple ESP (Open Source)", Author = "Dingle", URL = "https://rscripts.net/raw/simple-esp-open-source_1783572779228_0nQQqFu2XF.txt" },
+        { Box = HubEsp, Label = "Simple ESP [Silent Assassins] — eddy36", Game = "Silent Assassins", Name = "Simple ESP Open Source", Author = "eddy36", URL = "https://rscripts.net/raw/simple-esp-open-source_1777672408004_dBFzviiXmF.txt" },
+        { Box = HubEsp, Label = "Needle ESP [Find the Needle] — SpyDot", Game = "Find the Needle", Name = "Simple Needle ESP", Author = "SpyDot", URL = "https://rscripts.net/raw/simple-needle-esp-open-source_1788297928757_UvA8RgJWVS.txt" },
+        { Box = HubEsp, Label = "Vault / Paper ESP — Ginour", Game = "fight in a town", Name = "PAPER ESP | VAULT ESP", Author = "Ginour", URL = "https://rscripts.net/raw/open-source-paper-esp-or-vault-esp_1796500584432_0vrHxtlUvk.txt" },
+        { Box = HubEsp, Label = "ESP [Global Anarchy] — botmeow", Game = "Global Anarchy", Name = "ESP Open Source", Author = "botmeow", URL = "https://rscripts.net/raw/esp-open-source_1789790471230_ZYB06FI4ji.txt" },
+        { Box = HubEsp, Label = "BODYCAM ESP — dxllz0", Game = "BODYCAM", Name = "BODYCAM Enemy / Hostage ESP", Author = "dxllz0", URL = "https://rscripts.net/raw/open-source-bodycam-enemy-hostage-esp_1777223021420_mtaWDjRfYY.txt" },
+        { Box = HubEsp, Label = "Hitbox Expander [Racket Rivals] — Phemonaz", Game = "Racket Rivals", Name = "Hitbox Expander OPEN SOURCE", Author = "Phemonaz", URL = "https://rscripts.net/raw/hitbox-expander-open-source_1792225626490_Yd2uteCiaZ.txt" },
+        -- Autofarm
+        { Box = HubFarm, Label = "Titan Autofarm [AoT Rev] — kohrynth", Game = "Attack on Titan Revolution", Name = "Titan Autofarm", Author = "kohrynth", URL = "https://rscripts.net/raw/open-source-titan-autofarm_1787555853224_4siQPQHWP5.txt" },
+        { Box = HubFarm, Label = "Forsaken Autofarm — Neine", Game = "Forsaken", Name = "Forsaken Auto Farm", Author = "Neine", URL = "https://rscripts.net/raw/open-source-forsaken-auto-farm_1744598703848_PiToGzz6va.txt" },
+        { Box = HubFarm, Label = "Giant Simulator Autofarm — Anorexia", Game = "Giant Simulator", Name = "Smart Autofarm OP", Author = "Anorexia", URL = "https://rscripts.net/raw/giant-simulator-or-smart-autofarm-op-open-source_1779689748229_xI2zUb6sWl.txt" },
+        { Box = HubFarm, Label = "Box Job Autofarm [Cali Streets] — dxllz0", Game = "Cali Streets", Name = "Box Job Autofarm", Author = "dxllz0", URL = "https://rscripts.net/raw/open-source-box-job-autofarm_1781389947428_niCrzOiIv1.txt" },
+        { Box = HubFarm, Label = "Auto Doc [Shogun's Reign] — SoulLessTony", Game = "Shogun's Reign", Name = "Working Auto Doc", Author = "SoulLessTony", URL = "https://rscripts.net/raw/open-sourceworking-auto-doc-for-latest-update_1792990308740_WH7LLahXJR.txt" },
+        { Box = HubFarm, Label = "AR2 Keyless Suite — SJAKWDAJ", Game = "Apocalypse Rising 2", Name = "AR2 Aimbot + ESP + Fullbright", Author = "SJAKWDAJ", URL = "https://rscripts.net/raw/open-source-keyless-scriptmade-by-ai_1792259327924_anQ3F9CaeL.txt" },
+    }
+
+    local function HubRun(entry)
+        Library:Notify({ Title = "Hub", Description = "Loading " .. entry.Name .. " [" .. entry.Game .. "]..." })
+        task.spawn(function()
+            local ok, err = pcall(function()
+                local source = game:HttpGet(entry.URL)
+                local fn, compileErr = loadstring(source)
+                if type(fn) ~= "function" then error(compileErr or "loadstring rejected the source") end
+                fn()
+            end)
+            if ok then
+                Library:Notify({ Title = "Hub", Description = "Loaded " .. entry.Name .. " — by " .. entry.Author .. " (rscripts.net)" })
+            else
+                Library:Notify({ Title = "Hub", Description = tostring(entry.Name) .. " failed: " .. tostring(err) })
+            end
+        end)
+    end
+
+    for _, entry in ipairs(HubEntries) do
+        entry.Box:AddButton({
+            Text = entry.Label,
+            Func = function() HubRun(entry) end,
+        })
+    end
 end
 
 -- Save / load settings -------------------------------------------------------------------------------------------------
