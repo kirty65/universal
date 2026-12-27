@@ -1738,6 +1738,17 @@ end
 
 local BODY_ORDER = { "UpperTorso", "Torso", "LowerTorso" }
 
+-- Scope-aware FOV: keeps the same angular cone hipfire vs ADS/scope. Base FOV
+-- tracks the widest field the camera has shown (the unscoped value).
+local baseFieldOfView = 70
+local function effectiveFovPx(cam, basePx)
+    local cur = (cam and tonumber(cam.FieldOfView)) or baseFieldOfView
+    if cur > baseFieldOfView and cur <= 120 then baseFieldOfView = cur end
+    if cur <= 0 or baseFieldOfView <= 0 then return basePx end
+    local scale = math.tan(math.rad(cur) * 0.5) / math.tan(math.rad(baseFieldOfView) * 0.5)
+    return basePx * math.clamp(scale, 0.12, 1.6)
+end
+
 local function resolveAimPart(model, mode)
     if mode == "Head" then
         local head = model:FindFirstChild("Head") or model:FindFirstChild("Head", true)
@@ -1760,7 +1771,7 @@ local function findTarget(cam, now)
     local camPos = camCF.Position
     local vp = cam.ViewportSize
     local cx, cy = vp.X * 0.5, vp.Y * 0.5
-    local fov = Cfg.AimFOV
+    local fov = effectiveFovPx(cam, Cfg.AimFOV)
     local maxDist = Cfg.AimMaxDistance
     local wantPart = Cfg.AimTargetPart
     local modeFov = Cfg.AimTargetMode == "FOV"
@@ -1906,9 +1917,10 @@ local function updateFovVisual(cam)
                 fovLastPos = Vector2.new(cx, cy)
                 fovDrawing.Position = fovLastPos
             end
-            if fovLastRadius ~= Cfg.AimFOV then
-                fovLastRadius = Cfg.AimFOV
-                fovDrawing.Radius = Cfg.AimFOV
+            local effRadius = effectiveFovPx(cam, Cfg.AimFOV)
+            if fovLastRadius ~= effRadius then
+                fovLastRadius = effRadius
+                fovDrawing.Radius = effRadius
             end
         end
     end
@@ -1921,7 +1933,7 @@ local function updateFovVisual(cam)
         if fovFrame.Visible ~= show then fovFrame.Visible = show end
         if show then
             local vp = cam.ViewportSize
-            local diameter = math.max(2, math.floor(Cfg.AimFOV * 2))
+            local diameter = math.max(2, math.floor(effectiveFovPx(cam, Cfg.AimFOV) * 2))
             fovFrame.Position = UDim2.fromOffset(math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5))
             fovFrame.Size = UDim2.fromOffset(diameter, diameter)
         end
@@ -2026,7 +2038,7 @@ local function mbPickTarget(cam, now)
     local camPos = cam.CFrame.Position
     local vp = cam.ViewportSize
     local cx, cy = vp.X * 0.5, vp.Y * 0.5
-    local fov = Cfg.MBFOV
+    local fov = effectiveFovPx(cam, Cfg.MBFOV)
     local maxDist = Cfg.MBMaxDistance
     local wantPart = Cfg.MBTargetPart
     local modeFov = Cfg.MBTargetMode == "FOV"
@@ -2161,9 +2173,10 @@ local function mbUpdateFovVisual(cam)
                 mbFovLastPos = Vector2.new(cx, cy)
                 mbFovDrawing.Position = mbFovLastPos
             end
-            if mbFovLastRadius ~= Cfg.MBFOV then
-                mbFovLastRadius = Cfg.MBFOV
-                mbFovDrawing.Radius = Cfg.MBFOV
+            local effRadius = effectiveFovPx(cam, Cfg.MBFOV)
+            if mbFovLastRadius ~= effRadius then
+                mbFovLastRadius = effRadius
+                mbFovDrawing.Radius = effRadius
             end
         end
     end
@@ -2176,7 +2189,7 @@ local function mbUpdateFovVisual(cam)
         if mbFovFrame.Visible ~= show then mbFovFrame.Visible = show end
         if show then
             local vp = cam.ViewportSize
-            local diameter = math.max(2, math.floor(Cfg.MBFOV * 2))
+            local diameter = math.max(2, math.floor(effectiveFovPx(cam, Cfg.MBFOV) * 2))
             mbFovFrame.Position = UDim2.fromOffset(math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5))
             mbFovFrame.Size = UDim2.fromOffset(diameter, diameter)
         end
