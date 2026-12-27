@@ -1456,7 +1456,7 @@ local function drawState(st, env, root, minX, minY, minZ, maxX, maxY, maxZ, colo
     local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
     local drawn = false
 
-    if dist <= env.maxDist then
+    if dist <= env.maxDist and env.cam:WorldToViewportPoint(rootPos).Z > 0 then
         local camCF, cam, vp = env.camCF, env.cam, env.vp
         local anyFront = false
         local sMinX, sMinY, sMaxX, sMaxY = math.huge, math.huge, -math.huge, -math.huge
@@ -1862,18 +1862,42 @@ local function espRender()
         teamColorOn = Cfg.EspTeamColor,
     }
 
+    -- Spread the player loop across frames once the lobby gets crowded:
+    -- >12 enemies = 2-frame stride, >28 = 3-frame stride. Each target still
+    -- refreshes 20-30 times a second, but per-frame projection/Drawing work is
+    -- bounded to roughly a dozen targets.
+    local others = {}
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr.UserId ~= LocalPlayer.UserId then
-            processPlayer(plr, env)
+            others[#others + 1] = plr
+        end
+    end
+    local count = #others
+    local stride = 1
+    if count > 28 then
+        stride = 3
+    elseif count > 12 then
+        stride = 2
+    end
+    local slot = espFrame % stride
+    for i = 1, count do
+        if stride == 1 or (i % stride) == slot then
+            processPlayer(others[i], env)
         end
     end
 
     ensureNpcScan(now, env.camPos)
+    local npcStride = 1
+    if #npcHumanoids > 16 then npcStride = 2 end
     for i = 1, #npcHumanoids do
-        processNPC(npcHumanoids[i], env)
+        if npcStride == 1 or (i % npcStride) == slot then
+            processNPC(npcHumanoids[i], env)
+        end
     end
     for i = 1, #npcProps do
-        processNPC(npcProps[i], env)
+        if npcStride == 1 or (i % npcStride) == slot then
+            processNPC(npcProps[i], env)
+        end
     end
 end
 
