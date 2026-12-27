@@ -61,7 +61,7 @@ Always on, no toggles: **prop / hide-and-seek detection** (amber box, name/attri
 | Show FOV circle | on | separate circle from the aimbot's |
 | Silent aim (mouse / ray hooks) | on | `mouse.Hit` / `Target` / `TargetSurface` / `UnitRay`, `ViewportPointToRay` / `ScreenPointToRay`, `Workspace:Raycast` / `FindPartOnRay*` from camera origin |
 | Magic bullet (remote rewrite) | on | `FireServer` / `InvokeServer` target args rewritten |
-| Remote scope | Weapon remotes | Weapon remotes / All remotes |
+| Remote scope | Smart | Smart / Weapon names / All remotes |
 | Retarget character instances | on | character / Humanoid / body-part args swapped to the target |
 | Bullet track (steer projectiles) | on | unanchored steered by velocity, anchored movers by CFrame |
 | Track radius | 400 studs | 50–2000 |
@@ -71,9 +71,13 @@ Always on, no toggles: **prop / hide-and-seek detection** (amber box, name/attri
 | Projectile speed | 600 studs/s | lead time and steer speed |
 
 **How Magic Bullet lands:**
-- **Silent aim** — while active, `mouse.Hit` returns the target position, `mouse.Target` the target part, `mouse.UnitRay` a ray from the camera. Camera rays and `Workspace` raycasts originating within 5 studs of the camera are redirected at the target.
-- **Remote rewrite** — outgoing weapon remote calls: position `Vector3` (>3 magnitude, farther than 15 studs from camera and 8 studs from your character) → target position; small `Vector3` (≤3) → direction to target, length preserved; `CFrame` → target position with rotation; `Vector2` in viewport → target screen point; target character `Instance` → target part/model. Weapon remotes = name contains a weapon keyword (fire, shoot, bullet, projectile, attack, hit, damage, ray, beam, gun, weapon, punch, swing, slash, cast, throw, blast, etc.) and not a blocked word (teleport, move, jump, chat, buy, shop, team, inventory, etc.). Generic remotes carrying a weapon string in the first three args also match. "All remotes" rewrites everything fired while active.
-- **Bullet track** — new BaseParts (max dimension 12 studs) via `Workspace.DescendantAdded`; unanchored steered with `AssemblyLinearVelocity`, anchored watched for movement then moved by CFrame. Max 96 tracked, 4 s lifetime, radius-bounded.
+- **Silent aim** — while active, `mouse.Hit` returns the target position, `mouse.Target` the target part, `mouse.UnitRay` a ray from the camera. Camera rays (`ViewportPointToRay`, `ScreenPointToRay`) are redirected at the target. `Workspace:Raycast`, `Spherecast`, `Blockcast` and `FindPartOnRay*` are redirected when the ray origin is within 6 studs of the camera or within 10 studs of your own character (head/muzzle casts).
+- **Remote rewrite** — outgoing `FireServer` / `InvokeServer` args are rewritten recursively (depth 4, into tables too): position `Vector3` (>3 magnitude, farther than 15 studs from camera and 10 studs from your character) → target position; small `Vector3` (≤3) → direction to target, length preserved; `CFrame` → target position with rotation; `Vector2` in viewport → target screen point; `Ray` from camera/character → ray toward target; target character `Instance` → target part/model.
+  - **Smart** (default) — rewrites every remote except names carrying blocked movement/UI/economy keywords (teleport, move, jump, dash, position, cframe, cam, chat, buy, shop, team, inventory, render, place, door, key, etc.). Pure string/number remotes pass through untouched.
+  - **Weapon names** — only remotes with a weapon keyword in the name (fire, shoot, bullet, projectile, attack, hit, damage, ray, gun, weapon, melee, etc.) or a weapon string in the first three args.
+  - **All remotes** — every Fire/Invoke while active.
+- **Bullet track** — runs on `BindToRenderStep` at Last priority (after game scripts each frame). New BaseParts (max dimension 30 studs) via `Workspace.DescendantAdded`; unanchored steered with `AssemblyLinearVelocity` plus a CFrame nudge (beats `LinearVelocity`/`AlignPosition` constraints), anchored watched for movement then moved by CFrame. Max 128 tracked, 4 s lifetime, radius-bounded.
+- A one-time `Magic Bullet` notification on load prints hook status: `hooks: namecall on | index on | mouse on` — tells you immediately if the executor refused a hook.
 
 ## Bench notes
 
