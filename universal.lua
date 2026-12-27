@@ -1,5 +1,5 @@
 --[[
-    universal.lua — ESP + Aimbot in one script for gui-library (iOS 26 liquid glass UI).
+    universal.lua — Voxel Wars suite (Aim, Trigger, ESP, Misc) on gui-library (iOS 26 glass UI).
     No game-specific offsets: reads live players / NPCs, Humanoids and the active
     Camera, so it works across most Roblox places (PvP, prop hide-and-seek, NPC hunt).
 
@@ -9,7 +9,9 @@
     Requires gui-library (fetched below from its own repo, never modified):
         https://raw.githubusercontent.com/kirty65/gui-library/main/gui_library.lua
 
-    Tabs: ESP, Aimbot and Magic Bullet in one window (plus the built-in Settings tab).
+    Tabs: Aim (camera-safe aim + silent packet engine), Trigger (trigger bot with
+    reaction delay), ESP (players + bots/npcs), Misc (Anti-AFK, grass off, crates off,
+    potato mode), plus the built-in Settings tab with Save/Load config.
 
     ESP: body-part-only box (tools / accessories / slap handles excluded), prop /
     hide-and-seek detection always on (name, attributes, tags, child values,
@@ -69,12 +71,14 @@ local Cfg = {
     EspDistance = true,
     EspTracer = false,
     EspAutoReset = true,
+    EspBots = true,                   -- NPC / bot marker tracking
     EspMaxDistance = 5000,
     EspHealthColor = false,
     EspTeamColor = false,
     EspUpdateFPS = 60,
     -- Aimbot
     AimEnabled = false,
+    AimEngine = "Camera safe",        -- "Camera safe" | "Silent packet"
     AimActivation = "Hold key",       -- "Hold key" | "Toggle key" | "Always"
     AimTeamCheck = true,
     AimTargetNPCs = true,
@@ -106,6 +110,18 @@ local Cfg = {
     MBRewriteInstances = true,
     MBBulletTrack = true,
     MBTrackRadius = 800,
+    -- Trigger bot
+    TrigEnabled = false,
+    TrigActivation = "Always",        -- "Always" | "Hold key" | "Toggle key"
+    TrigTeamCheck = true,
+    TrigBots = true,
+    TrigDelay = 70,                   -- ms between crosshair acquisition and shot
+    TrigRange = 500,                  -- studs
+    -- Misc
+    MiscAntiAFK = false,
+    MiscGrassOff = false,
+    MiscCratesOff = false,
+    MiscPotato = false,
 }
 
 local WHITE = Color3.fromRGB(255, 255, 255)
@@ -124,6 +140,8 @@ local TEAM_REFRESH = 0.2
 
 local holdingKey = false
 local toggledOn = false
+local trigHoldingKey = false
+local trigToggledOn = false
 local hardReset -- forward declaration; assigned after ESP renderer helpers
 
 -- Body part whitelist (R6 + R15). Direct children of the Character only, so
@@ -151,10 +169,10 @@ local BODY_NAMES = {
     RightFoot = true,
 }
 
--- UI -------------------------------------------------------------------------------------------------------------------
+-- UI (Voxel Wars layout) -----------------------------------------------------------------------------------------------
 local Window = Library:CreateWindow({
-    Title = "Universal",
-    Author = "ESP + Aimbot · any game",
+    Title = "Voxel Wars",
+    Author = "Aim · Trigger · ESP · Misc",
     Icon = "◎",
     Footer = "RightShift hides menu · RightControl ESP · MB2 aim",
     Size = UDim2.fromOffset(760, 560),
@@ -168,7 +186,7 @@ local EspVisuals = EspTab:AddGroupbox({ Name = "Visuals", Side = "Right" })
 local EspFraming = EspTab:AddGroupbox({ Name = "Framing", Side = "Right" })
 
 local espEnabledToggle
-espEnabledToggle = EspMain:AddToggle("ESP_Enabled", { Text = "Enable ESP", Default = false })
+espEnabledToggle = EspMain:AddToggle("ESP_Enabled", { Text = "Player ESP", Default = false })
 espEnabledToggle:OnChanged(function(v) Cfg.EspEnabled = v == true end)
 
 espEnabledToggle:AddKeyPicker("ESP_Key", { Default = "RightControl", Mode = "Toggle" }):OnClick(function(state)
@@ -176,6 +194,7 @@ espEnabledToggle:AddKeyPicker("ESP_Key", { Default = "RightControl", Mode = "Tog
 end)
 
 EspMain:AddToggle("ESP_TeamCheck", { Text = "Team check", Default = true }):OnChanged(function(v) Cfg.EspTeamCheck = v == true end)
+EspMain:AddToggle("ESP_Bots", { Text = "Bots / NPC ESP", Default = true }):OnChanged(function(v) Cfg.EspBots = v == true end)
 EspMain:AddToggle("ESP_Box", { Text = "Box", Default = true }):OnChanged(function(v) Cfg.EspBox = v == true end)
 EspMain:AddToggle("ESP_Health", { Text = "Health bar", Default = true }):OnChanged(function(v) Cfg.EspHealth = v == true end)
 EspMain:AddToggle("ESP_Name", { Text = "Name", Default = true }):OnChanged(function(v) Cfg.EspName = v == true end)
@@ -197,17 +216,25 @@ EspFraming:AddButton({ Text = "Reset ESP", Func = function()
     if hardReset then hardReset() end
 end })
 
--- Aimbot tab -----------------------------------------------------------------------------------------------------------
-local AimTab = Window:AddTab("Aimbot")
-local AimMain = AimTab:AddGroupbox({ Name = "Aimbot", Side = "Left" })
+-- Aim tab --------------------------------------------------------------------------------------------------------------
+local AimTab = Window:AddTab("Aim")
+local AimMain = AimTab:AddGroupbox({ Name = "Aim", Side = "Left" })
+local AimPacket = AimTab:AddGroupbox({ Name = "Silent packet", Side = "Left" })
 local AimTarget = AimTab:AddGroupbox({ Name = "Target", Side = "Right" })
-local AimExtras = AimTab:AddGroupbox({ Name = "Aim", Side = "Right" })
+local AimExtras = AimTab:AddGroupbox({ Name = "Packet target", Side = "Right" })
 
-local aimEnabledToggle = AimMain:AddToggle("Aim_Enabled", { Text = "Enable aimbot", Default = false })
+local aimEnabledToggle = AimMain:AddToggle("Aim_Enabled", { Text = "Enable aim", Default = false })
 aimEnabledToggle:OnChanged(function(v) Cfg.AimEnabled = v == true end)
 
 local aimKeyPicker = aimEnabledToggle:AddKeyPicker("Aim_Key", { Default = "MB2", Mode = "Hold" })
 
+AimMain:AddDropdown("Aim_Engine", {
+    Text = "Aim engine",
+    Values = { "Camera safe", "Silent packet" },
+    Default = "Camera safe",
+}):OnChanged(function(v)
+    Cfg.AimEngine = tostring(v)
+end)
 AimMain:AddDropdown("Aim_Activation", {
     Text = "Activation",
     Values = { "Hold key", "Toggle key", "Always" },
@@ -221,6 +248,18 @@ AimMain:AddToggle("Aim_TeamCheck", { Text = "Team check", Default = true }):OnCh
 AimMain:AddToggle("Aim_NPCs", { Text = "Target NPCs", Default = true }):OnChanged(function(v) Cfg.AimTargetNPCs = v == true end)
 AimMain:AddToggle("Aim_WallCheck", { Text = "Wall check", Default = true }):OnChanged(function(v) Cfg.AimWallCheck = v == true end)
 AimMain:AddToggle("Aim_FOVCircle", { Text = "Show FOV circle", Default = true }):OnChanged(function(v) Cfg.AimShowFOV = v == true end)
+AimMain:AddSlider("Aim_Smooth", { Text = "Aim speed / smoothness", Default = 4, Min = 1, Max = 100, Rounding = 0 })
+    :OnChanged(function(v) Cfg.AimSmoothness = tonumber(v) or 4 end)
+AimMain:AddDropdown("Aim_Method", {
+    Text = "Aim method",
+    Values = { "Camera CFrame", "Mouse move" },
+    Default = "Camera CFrame",
+}):OnChanged(function(v)
+    Cfg.AimMethod = tostring(v)
+    if Cfg.AimMethod == "Mouse move" and not mousemoverel then
+        Library:Notify({ Title = "Aim", Description = "mousemoverel not found in this executor. Camera CFrame still works." })
+    end
+end)
 
 AimTarget:AddDropdown("Aim_TargetMode", {
     Text = "Target mode",
@@ -237,33 +276,33 @@ AimTarget:AddSlider("Aim_FOV", { Text = "FOV radius", Default = 70, Min = 10, Ma
 AimTarget:AddSlider("Aim_MaxDistance", { Text = "Max distance", Default = 400, Min = 10, Max = 3000, Rounding = 0, Suffix = " studs" })
     :OnChanged(function(v) Cfg.AimMaxDistance = tonumber(v) or 400 end)
 
-AimExtras:AddDropdown("Aim_Method", {
-    Text = "Aim method",
-    Values = { "Camera CFrame", "Mouse move" },
-    Default = "Camera CFrame",
-}):OnChanged(function(v)
-    Cfg.AimMethod = tostring(v)
-    if Cfg.AimMethod == "Mouse move" and not mousemoverel then
-        Library:Notify({ Title = "Aimbot", Description = "mousemoverel not found in this executor. Camera CFrame still works." })
-    end
-end)
-AimExtras:AddSlider("Aim_Smooth", { Text = "Smoothness", Default = 4, Min = 1, Max = 100, Rounding = 0 })
-    :OnChanged(function(v) Cfg.AimSmoothness = tonumber(v) or 4 end)
--- Magic Bullet tab -----------------------------------------------------------------------------------------------------
+-- Silent packet engine (was the Magic Bullet tab; standalone master toggle kept).
 local mbHoldingKey = false
 local mbToggledOn = false
 
-local MBTab = Window:AddTab("Magic Bullet")
-local MBMain = MBTab:AddGroupbox({ Name = "Main", Side = "Left" })
-local MBLayer = MBTab:AddGroupbox({ Name = "Layers", Side = "Left" })
-local MBTarget = MBTab:AddGroupbox({ Name = "Target", Side = "Right" })
-
-local mbEnabledToggle = MBMain:AddToggle("MB_Enabled", { Text = "Enable magic bullet", Default = false })
+local mbEnabledToggle = AimPacket:AddToggle("MB_Enabled", { Text = "Enable silent packet (standalone)", Default = false })
 mbEnabledToggle:OnChanged(function(v) Cfg.MBEnabled = v == true end)
 local mbKeyPicker = mbEnabledToggle:AddKeyPicker("MB_Key", { Default = "MB2", Mode = "Hold" })
 
-MBMain:AddDropdown("MB_Activation", {
-    Text = "Activation",
+AimPacket:AddToggle("MB_SilentAim", { Text = "Silent aim (mouse / ray hooks)", Default = true })
+    :OnChanged(function(v) Cfg.MBSilentAim = v == true end)
+AimPacket:AddToggle("MB_MagicBullet", { Text = "Magic bullet (remote rewrite)", Default = true })
+    :OnChanged(function(v) Cfg.MBMagicBullet = v == true end)
+AimPacket:AddDropdown("MB_RemoteMode", {
+    Text = "Remote scope",
+    Values = { "Smart", "Weapon names", "All remotes" },
+    Default = "Smart",
+}):OnChanged(function(v) Cfg.MBRemoteMode = tostring(v) end)
+AimPacket:AddToggle("MB_RewriteInstances", { Text = "Retarget character instances", Default = true })
+    :OnChanged(function(v) Cfg.MBRewriteInstances = v == true end)
+AimPacket:AddToggle("MB_BulletTrack", { Text = "Bullet track (steer projectiles)", Default = true })
+    :OnChanged(function(v) Cfg.MBBulletTrack = v == true end)
+AimPacket:AddSlider("MB_TrackRadius", { Text = "Track radius", Default = 800, Min = 50, Max = 2000, Rounding = 0, Suffix = " studs" })
+    :OnChanged(function(v) Cfg.MBTrackRadius = tonumber(v) or 800 end)
+AimPacket:AddSlider("MB_HitChance", { Text = "Hit chance", Default = 100, Min = 1, Max = 100, Rounding = 0, Suffix = " %" })
+    :OnChanged(function(v) Cfg.MBHitChance = math.clamp(tonumber(v) or 100, 1, 100) end)
+AimPacket:AddDropdown("MB_Activation", {
+    Text = "Packet activation",
     Values = { "Hold key", "Toggle key", "Always" },
     Default = "Hold key",
 }):OnChanged(function(v)
@@ -271,47 +310,65 @@ MBMain:AddDropdown("MB_Activation", {
     mbHoldingKey = false
     mbToggledOn = false
 end)
-MBMain:AddSlider("MB_HitChance", { Text = "Hit chance", Default = 100, Min = 1, Max = 100, Rounding = 0, Suffix = " %" })
-    :OnChanged(function(v) Cfg.MBHitChance = math.clamp(tonumber(v) or 100, 1, 100) end)
-MBMain:AddToggle("MB_TeamCheck", { Text = "Team check", Default = true }):OnChanged(function(v) Cfg.MBTeamCheck = v == true end)
-MBMain:AddToggle("MB_NPCs", { Text = "Target NPCs", Default = true }):OnChanged(function(v) Cfg.MBTargetNPCs = v == true end)
-MBMain:AddToggle("MB_FOVCircle", { Text = "Show FOV circle", Default = true }):OnChanged(function(v) Cfg.MBShowFOV = v == true end)
+AimPacket:AddToggle("MB_TeamCheck", { Text = "Packet team check", Default = true }):OnChanged(function(v) Cfg.MBTeamCheck = v == true end)
+AimPacket:AddToggle("MB_NPCs", { Text = "Packet targets NPCs", Default = true }):OnChanged(function(v) Cfg.MBTargetNPCs = v == true end)
+AimPacket:AddToggle("MB_FOVCircle", { Text = "Packet FOV circle", Default = true }):OnChanged(function(v) Cfg.MBShowFOV = v == true end)
 
-MBLayer:AddToggle("MB_SilentAim", { Text = "Silent aim (mouse / ray hooks)", Default = true })
-    :OnChanged(function(v) Cfg.MBSilentAim = v == true end)
-MBLayer:AddToggle("MB_MagicBullet", { Text = "Magic bullet (remote rewrite)", Default = true })
-    :OnChanged(function(v) Cfg.MBMagicBullet = v == true end)
-MBLayer:AddDropdown("MB_RemoteMode", {
-    Text = "Remote scope",
-    Values = { "Smart", "Weapon names", "All remotes" },
-    Default = "Smart",
-}):OnChanged(function(v) Cfg.MBRemoteMode = tostring(v) end)
-MBLayer:AddToggle("MB_RewriteInstances", { Text = "Retarget character instances", Default = true })
-    :OnChanged(function(v) Cfg.MBRewriteInstances = v == true end)
-MBLayer:AddToggle("MB_BulletTrack", { Text = "Bullet track (steer projectiles)", Default = true })
-    :OnChanged(function(v) Cfg.MBBulletTrack = v == true end)
-MBLayer:AddSlider("MB_TrackRadius", { Text = "Track radius", Default = 800, Min = 50, Max = 2000, Rounding = 0, Suffix = " studs" })
-    :OnChanged(function(v) Cfg.MBTrackRadius = tonumber(v) or 800 end)
-
-MBTarget:AddDropdown("MB_TargetMode", {
-    Text = "Target mode",
+AimExtras:AddDropdown("MB_TargetMode", {
+    Text = "Standalone target mode",
     Values = { "FOV", "Distance" },
     Default = "FOV",
 }):OnChanged(function(v) Cfg.MBTargetMode = tostring(v) end)
-MBTarget:AddDropdown("MB_TargetPart", {
-    Text = "Target part",
+AimExtras:AddDropdown("MB_TargetPart", {
+    Text = "Standalone target part",
     Values = { "Head", "Body", "HumanoidRootPart" },
     Default = "Head",
 }):OnChanged(function(v) Cfg.MBTargetPart = tostring(v) end)
-MBTarget:AddSlider("MB_FOV", { Text = "FOV radius", Default = 240, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
+AimExtras:AddSlider("MB_FOV", { Text = "Standalone FOV", Default = 240, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
     :OnChanged(function(v) Cfg.MBFOV = tonumber(v) or 240 end)
-MBTarget:AddSlider("MB_MaxDistance", { Text = "Max distance", Default = 1200, Min = 10, Max = 3000, Rounding = 0, Suffix = " studs" })
+AimExtras:AddSlider("MB_MaxDistance", { Text = "Standalone max distance", Default = 1200, Min = 10, Max = 3000, Rounding = 0, Suffix = " studs" })
     :OnChanged(function(v) Cfg.MBMaxDistance = tonumber(v) or 1200 end)
-MBTarget:AddToggle("MB_Lead", { Text = "Lead prediction", Default = true }):OnChanged(function(v) Cfg.MBLead = v == true end)
-MBTarget:AddSlider("MB_LeadScale", { Text = "Lead amount", Default = 100, Min = 0, Max = 200, Rounding = 0, Suffix = " %" })
+AimExtras:AddToggle("MB_Lead", { Text = "Lead prediction", Default = true }):OnChanged(function(v) Cfg.MBLead = v == true end)
+AimExtras:AddSlider("MB_LeadScale", { Text = "Lead amount", Default = 100, Min = 0, Max = 200, Rounding = 0, Suffix = " %" })
     :OnChanged(function(v) Cfg.MBLeadScale = tonumber(v) or 100 end)
-MBTarget:AddSlider("MB_Speed", { Text = "Projectile speed", Default = 900, Min = 50, Max = 3000, Rounding = 0, Suffix = " studs/s" })
+AimExtras:AddSlider("MB_Speed", { Text = "Projectile speed", Default = 900, Min = 50, Max = 3000, Rounding = 0, Suffix = " studs/s" })
     :OnChanged(function(v) Cfg.MBBulletSpeed = math.clamp(tonumber(v) or 900, 50, 3000) end)
+
+-- Trigger tab ----------------------------------------------------------------------------------------------------------
+local TriggerTab = Window:AddTab("Trigger")
+local TrigMain = TriggerTab:AddGroupbox({ Name = "Trigger bot", Side = "Left" })
+local TrigTune = TriggerTab:AddGroupbox({ Name = "Timing", Side = "Right" })
+
+local trigEnabledToggle = TrigMain:AddToggle("Trig_Enabled", { Text = "Enable trigger bot", Default = false })
+trigEnabledToggle:OnChanged(function(v) Cfg.TrigEnabled = v == true end)
+local trigKeyPicker = trigEnabledToggle:AddKeyPicker("Trig_Key", { Default = "MB2", Mode = "Hold" })
+
+TrigMain:AddDropdown("Trig_Activation", {
+    Text = "Activation",
+    Values = { "Always", "Hold key", "Toggle key" },
+    Default = "Always",
+}):OnChanged(function(v)
+    Cfg.TrigActivation = tostring(v)
+    trigHoldingKey = false
+    trigToggledOn = false
+end)
+TrigMain:AddToggle("Trig_TeamCheck", { Text = "Team check", Default = true }):OnChanged(function(v) Cfg.TrigTeamCheck = v == true end)
+TrigMain:AddToggle("Trig_Bots", { Text = "Target bots / NPCs", Default = true }):OnChanged(function(v) Cfg.TrigBots = v == true end)
+TrigTune:AddSlider("Trig_Delay", { Text = "Reaction delay", Default = 70, Min = 20, Max = 250, Rounding = 0, Suffix = " ms" })
+    :OnChanged(function(v) Cfg.TrigDelay = math.clamp(tonumber(v) or 70, 20, 250) end)
+TrigTune:AddSlider("Trig_Range", { Text = "Trigger range", Default = 500, Min = 20, Max = 1000, Rounding = 0, Suffix = " studs" })
+    :OnChanged(function(v) Cfg.TrigRange = math.clamp(tonumber(v) or 500, 20, 1000) end)
+
+-- Misc tab -------------------------------------------------------------------------------------------------------------
+local MiscTab = Window:AddTab("Misc")
+local MiscMain = MiscTab:AddGroupbox({ Name = "Misc", Side = "Left" })
+local MiscPerf = MiscTab:AddGroupbox({ Name = "Performance", Side = "Right" })
+
+MiscMain:AddToggle("Misc_AntiAFK", { Text = "Anti-AFK", Default = false }):OnChanged(function(v) Cfg.MiscAntiAFK = v == true end)
+MiscPerf:AddToggle("Misc_GrassOff", { Text = "Grass off", Default = false }):OnChanged(function(v) Cfg.MiscGrassOff = v == true end)
+MiscPerf:AddToggle("Misc_CratesOff", { Text = "Crates off", Default = false }):OnChanged(function(v) Cfg.MiscCratesOff = v == true end)
+MiscPerf:AddToggle("Misc_Potato", { Text = "Potato mode", Default = false }):OnChanged(function(v) Cfg.MiscPotato = v == true end)
+MiscPerf:AddLabel({ Text = "Grass off / Crates off hide matching workspace parts; Potato mode drops render quality.", DoesWrap = true })
 
 -- Save / load settings -------------------------------------------------------------------------------------------------
 local CONFIG_FILE = "universal_settings.json"
@@ -350,7 +407,7 @@ for _, tb in ipairs(Window.Tabs or {}) do
     if tb.IsSettings then settingsTab = tb end
 end
 local ConfigBox = (settingsTab or AimTab):AddGroupbox({ Name = "Config", Side = "Left" })
-ConfigBox:AddLabel({ Text = "Save or load every option: ESP, Aimbot, Magic Bullet, theme and controls.", DoesWrap = true })
+ConfigBox:AddLabel({ Text = "Save or load every option: Aim, Trigger, ESP, Misc, theme and controls.", DoesWrap = true })
 ConfigBox:AddButton({ Text = "Save settings", Func = function()
     local ok, res = pcall(function()
         local payload = ConfigService:JSONEncode({ version = 1, settings = collectSettings() })
@@ -410,7 +467,15 @@ mbKeyPicker:OnChanged(function()
 end)
 
 local function mbIsActive()
-    if not Cfg.MBEnabled or Library.Unloaded then return false end
+    if Library.Unloaded then return false end
+    -- Aim engine = Silent packet: the Aim toggle + Aim key drive the packet engine.
+    if Cfg.AimEnabled and Cfg.AimEngine == "Silent packet" then
+        local act = Cfg.AimActivation
+        if act == "Always" then return true end
+        if act == "Toggle key" then return toggledOn end
+        return holdingKey
+    end
+    if not Cfg.MBEnabled then return false end
     local act = Cfg.MBActivation
     if act == "Always" then return true end
     if act == "Toggle key" then return mbToggledOn end
@@ -1974,18 +2039,22 @@ local function espRender()
         end
     end
 
-    ensureNpcScan(now, env.camPos)
-    local npcStride = 1
-    if #npcHumanoids > 16 then npcStride = 2 end
-    for i = 1, #npcHumanoids do
-        if npcStride == 1 or (i % npcStride) == slot then
-            processNPC(npcHumanoids[i], env)
+    if Cfg.EspBots then
+        ensureNpcScan(now, env.camPos)
+        local npcStride = 1
+        if #npcHumanoids > 16 then npcStride = 2 end
+        for i = 1, #npcHumanoids do
+            if npcStride == 1 or (i % npcStride) == slot then
+                processNPC(npcHumanoids[i], env)
+            end
         end
-    end
-    for i = 1, #npcProps do
-        if npcStride == 1 or (i % npcStride) == slot then
-            processNPC(npcProps[i], env)
+        for i = 1, #npcProps do
+            if npcStride == 1 or (i % npcStride) == slot then
+                processNPC(npcProps[i], env)
+            end
         end
+    elseif next(npcStates) ~= nil then
+        for _, st in pairs(npcStates) do hideAll(st) end
     end
 end
 
@@ -2276,6 +2345,10 @@ local function aimRender(dt)
     ensureNpcScan(now, cam.CFrame.Position)
 
     if not isActive() then return end
+    if Cfg.AimEngine == "Silent packet" then
+        -- Packet engine reads the aim key/state itself (see mbIsActive); no camera motion.
+        return
+    end
     local aimPos = findTarget(cam, now)
     if not aimPos then return end
 
@@ -2336,13 +2409,40 @@ local function mbEstimateVelocity(model, rootPos, now)
 end
 
 local function mbPickTarget(cam, now)
+    local packetViaAim = Cfg.AimEnabled and Cfg.AimEngine == "Silent packet"
     local camPos = cam.CFrame.Position
     local vp = cam.ViewportSize
     local cx, cy = vp.X * 0.5, vp.Y * 0.5
-    local fov = effectiveFovPx(cam, Cfg.MBFOV)
-    local maxDist = Cfg.MBMaxDistance
-    local wantPart = Cfg.MBTargetPart
-    local modeFov = Cfg.MBTargetMode == "FOV"
+    local fov = effectiveFovPx(cam, packetViaAim and Cfg.AimFOV or Cfg.MBFOV)
+    local maxDist = packetViaAim and Cfg.AimMaxDistance or Cfg.MBMaxDistance
+    local wantPart = packetViaAim and Cfg.AimTargetPart or Cfg.MBTargetPart
+    local modeFov = (packetViaAim and Cfg.AimTargetMode or Cfg.MBTargetMode) == "FOV"
+    local teamCheck = packetViaAim and Cfg.AimTeamCheck or Cfg.MBTeamCheck
+    local npcTargets = packetViaAim and Cfg.AimTargetNPCs or Cfg.MBTargetNPCs
+    local wallCheck = packetViaAim and Cfg.AimWallCheck or false
+    local rayParams
+    local function getRayParams()
+        if rayParams then return rayParams end
+        local rp = RaycastParams.new()
+        local ok = pcall(function() rp.FilterType = Enum.RaycastFilterType.Exclude end)
+        if not ok then pcall(function() rp.FilterType = Enum.RaycastFilterType.Blacklist end) end
+        rp.IgnoreWater = true
+        local filter = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then filter[#filter + 1] = p.Character end
+        end
+        for i = 1, #npcHumanoids do filter[#filter + 1] = npcHumanoids[i] end
+        rp.FilterDescendantsInstances = filter
+        rayParams = rp
+        return rp
+    end
+    local function wallBlocked(from, to)
+        local dir = to - from
+        if dir.Magnitude < 0.1 then return false end
+        local ok, res = pcall(function() return Workspace:Raycast(from, dir, getRayParams()) end)
+        if not ok then return false end
+        return res ~= nil
+    end
     local bestScore, bestModel, bestPart, bestPos, bestRootPos
 
     local function consider(model)
@@ -2361,6 +2461,7 @@ local function mbPickTarget(cam, now)
         if modeFov and screenDist > fov then return end
         local score = modeFov and screenDist or dist
         if bestScore and score >= bestScore then return end
+        if wallCheck and wallBlocked(camPos, aimPos) then return end
         bestScore = score
         bestModel, bestPart, bestPos = model, part, aimPos
         local root = model:FindFirstChild("HumanoidRootPart")
@@ -2373,7 +2474,7 @@ local function mbPickTarget(cam, now)
 
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr.UserId ~= LocalPlayer.UserId then
-            local skip = Cfg.MBTeamCheck and areTeammates(plr, now)
+            local skip = teamCheck and areTeammates(plr, now)
             if not skip then
                 local char = plr.Character
                 if char then consider(char) end
@@ -2381,7 +2482,7 @@ local function mbPickTarget(cam, now)
         end
     end
 
-    if Cfg.MBTargetNPCs then
+    if npcTargets then
         local limit = math.min(#npcHumanoids, MAX_AIM_NPCS)
         for i = 1, limit do
             local model = npcHumanoids[i]
@@ -2463,7 +2564,8 @@ local function mbEnsureFovVisual()
 end
 
 local function mbUpdateFovVisual(cam)
-    local show = cam ~= nil and Cfg.MBEnabled and Cfg.MBShowFOV and not Library.Unloaded
+    local packetViaAim = Cfg.AimEnabled and Cfg.AimEngine == "Silent packet"
+    local show = cam ~= nil and Cfg.MBEnabled and not packetViaAim and Cfg.MBShowFOV and not Library.Unloaded
     if show then mbEnsureFovVisual() end
     if mbFovDrawing then
         if mbFovDrawing.Visible ~= show then mbFovDrawing.Visible = show end
@@ -2939,7 +3041,8 @@ local function mbExcludedPart(part)
 end
 
 local function mbOnDescendantAdded(inst)
-    if not Cfg.MBEnabled or not Cfg.MBBulletTrack or Library.Unloaded then return end
+    local packetViaAim = Cfg.AimEnabled and Cfg.AimEngine == "Silent packet"
+    if (not Cfg.MBEnabled and not packetViaAim) or not Cfg.MBBulletTrack or Library.Unloaded then return end
     if not inst:IsA("BasePart") then return end
     if mbIsBodyPartName(inst.Name) then return end
     if #mbPending >= 300 then return end
@@ -3023,7 +3126,8 @@ local function mbRender(dt)
     if Library.Unloaded then return end
     local now = os.clock()
     local cam = Workspace.CurrentCamera
-    if not Cfg.MBEnabled or not cam then
+    local packetViaAim = Cfg.AimEnabled and Cfg.AimEngine == "Silent packet"
+    if (not Cfg.MBEnabled and not packetViaAim) or not cam then
         mbAimPos, mbAimPart, mbAimModel = nil, nil, nil
         mbFrameHitOK = false
         mbUpdateFovVisual(nil)
@@ -3052,12 +3156,245 @@ local function mbRender(dt)
     end
 end
 
+-- Trigger bot ----------------------------------------------------------------------------------------------------------
+local TRIG_FIRE_COOLDOWN = 0.12
+local trigLastShot = 0
+local trigAcquiredAt = nil
+local trigLocked = nil
+
+local function trigBindKeyName()
+    local v = trigKeyPicker.Value
+    if typeof(v) == "EnumItem" then return v.Name end
+    return v
+end
+
+trigKeyPicker:OnChanged(function()
+    trigHoldingKey = false
+    trigToggledOn = false
+end)
+
+local function trigActive()
+    if not Cfg.TrigEnabled or Library.Unloaded then return false end
+    if Cfg.TrigActivation == "Always" then return true end
+    if Cfg.TrigActivation == "Toggle key" then return trigToggledOn end
+    return trigHoldingKey
+end
+
+local function trigFire()
+    if type(mouse1click) == "function" then
+        local ok = pcall(mouse1click)
+        if ok then return true end
+    end
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if tool then
+        local ok = pcall(function() tool:Activate() end)
+        if ok then return true end
+    end
+    return false
+end
+
+local trigRayParams
+local function trigGetRayParams()
+    if trigRayParams then return trigRayParams end
+    local rp = RaycastParams.new()
+    local ok = pcall(function() rp.FilterType = Enum.RaycastFilterType.Exclude end)
+    if not ok then pcall(function() rp.FilterType = Enum.RaycastFilterType.Blacklist end) end
+    rp.IgnoreWater = true
+    trigRayParams = rp
+    return rp
+end
+
+local function trigRender()
+    if not trigActive() then
+        trigAcquiredAt = nil
+        trigLocked = nil
+        return
+    end
+    if UIS:GetFocusedTextBox() then
+        trigAcquiredAt = nil
+        return
+    end
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+    local now = os.clock()
+    if now - trigLastShot < TRIG_FIRE_COOLDOWN then return end
+
+    local rp = trigGetRayParams()
+    rp.FilterDescendantsInstances = { LocalPlayer.Character }
+
+    local range = math.clamp(tonumber(Cfg.TrigRange) or 500, 20, 1000)
+    local origin = cam.CFrame.Position
+    local ok, res = pcall(function() return Workspace:Raycast(origin, cam.CFrame.LookVector * range, rp) end)
+    if not ok or not res or not res.Instance then
+        trigAcquiredAt = nil
+        trigLocked = nil
+        return
+    end
+
+    -- Nearest ancestor Model carrying a live Humanoid.
+    local targetModel = nil
+    local node = res.Instance
+    local depth = 0
+    while node ~= nil and node ~= Workspace and depth < 8 do
+        depth += 1
+        if node:IsA("Model") then
+            local hum = node:FindFirstChildOfClass("Humanoid")
+            if hum then
+                if hum.Health > 0 then targetModel = node end
+                break
+            end
+        end
+        node = node.Parent
+    end
+    if not targetModel then
+        trigAcquiredAt = nil
+        trigLocked = nil
+        return
+    end
+
+    local plr = Players:GetPlayerFromCharacter(targetModel)
+    if plr then
+        if plr == LocalPlayer or (Cfg.TrigTeamCheck and areTeammates(plr, now)) then
+            trigAcquiredAt = nil
+            trigLocked = nil
+            return
+        end
+    elseif not Cfg.TrigBots then
+        trigAcquiredAt = nil
+        trigLocked = nil
+        return
+    end
+
+    if targetModel ~= trigLocked then
+        trigLocked = targetModel
+        trigAcquiredAt = now
+        return
+    end
+    local delay = math.clamp(tonumber(Cfg.TrigDelay) or 70, 20, 250) / 1000
+    if trigAcquiredAt and (now - trigAcquiredAt) >= delay then
+        if trigFire() then trigLastShot = now end
+    end
+end
+
+-- Misc: Anti-AFK, Grass off, Crates off, Potato mode -------------------------------------------------------------------
+local miscHidden = {}
+local miscScanAt = 0
+local MISC_SCAN_INTERVAL = 1.5
+local MISC_SCAN_BUDGET = 8000
+local MISC_GRASS_WORDS = { "grass", "foliage", "weed" }
+local MISC_CRATE_WORDS = { "crate" }
+
+local function miscNameMatches(name, words)
+    local ln = string.lower(name)
+    for _, w in ipairs(words) do
+        if string.find(ln, w, 1, true) then return true end
+    end
+    return false
+end
+
+local function miscShouldHide(inst)
+    if not inst:IsA("BasePart") then return false end
+    if Cfg.MiscGrassOff and miscNameMatches(inst.Name, MISC_GRASS_WORDS) then return true end
+    if Cfg.MiscCratesOff and miscNameMatches(inst.Name, MISC_CRATE_WORDS) then return true end
+    return false
+end
+
+local function miscRestore()
+    for part, orig in pairs(miscHidden) do
+        pcall(function() part.Transparency = orig end)
+    end
+    miscHidden = {}
+end
+
+local function miscApply(now)
+    local anyOn = Cfg.MiscGrassOff or Cfg.MiscCratesOff
+    if not anyOn then
+        if next(miscHidden) ~= nil then miscRestore() end
+        return
+    end
+    if now - miscScanAt < MISC_SCAN_INTERVAL then return end
+    miscScanAt = now
+
+    local ok, list = pcall(function() return Workspace:GetDescendants() end)
+    if ok and type(list) == "table" then
+        local limit = math.min(#list, MISC_SCAN_BUDGET)
+        for i = 1, limit do
+            local inst = list[i]
+            if inst:IsA("BasePart") and miscHidden[inst] == nil and miscShouldHide(inst) then
+                local tr = inst.Transparency
+                if tr < 1 then
+                    miscHidden[inst] = tr
+                    pcall(function() inst.Transparency = 1 end)
+                end
+            end
+        end
+    end
+    -- Restore parts that no longer match or left the workspace.
+    for part, orig in pairs(miscHidden) do
+        if part.Parent == nil then
+            miscHidden[part] = nil
+        elseif not miscShouldHide(part) then
+            pcall(function() part.Transparency = orig end)
+            miscHidden[part] = nil
+        end
+    end
+end
+
+local function miscGetQuality()
+    local ok, s = pcall(settings)
+    if not ok or s == nil then return nil, nil end
+    local okQ, q = pcall(function() return s.Rendering.QualityLevel end)
+    if okQ then return s, q end
+    return nil, nil
+end
+
+local miscQualitySaved = nil
+local miscQualitySet = false
+local function miscPotatoApply()
+    if Cfg.MiscPotato then
+        if not miscQualitySet then
+            local s, q = miscGetQuality()
+            if s then
+                miscQualitySaved = q
+                pcall(function() s.Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+                miscQualitySet = true
+            end
+        end
+    elseif miscQualitySet then
+        local s = miscGetQuality()
+        if s then
+            pcall(function() s.Rendering.QualityLevel = miscQualitySaved or Enum.QualityLevel.Automatic end)
+        end
+        miscQualitySet = false
+    end
+end
+
+local function miscRender()
+    if Library.Unloaded then return end
+    miscPotatoApply()
+    miscApply(os.clock())
+end
+
+local function miscAntiAFK()
+    if not Cfg.MiscAntiAFK or Library.Unloaded then return end
+    local ok, vu = pcall(function() return game:GetService("VirtualUser") end)
+    if not ok or not vu then return end
+    pcall(function()
+        vu:CaptureController()
+        vu:ClickButton2(Vector2.new())
+    end)
+end
+
 -- Wiring ---------------------------------------------------------------------------------------------------------------
 local conns = {}
 local mbUsedBind = false
 table.insert(conns, RunService.RenderStepped:Connect(mbRender))
+table.insert(conns, RunService.RenderStepped:Connect(trigRender))
+table.insert(conns, RunService.RenderStepped:Connect(miscRender))
 table.insert(conns, Workspace.DescendantAdded:Connect(mbOnDescendantAdded))
 table.insert(conns, RunService.RenderStepped:Connect(espRender))
+table.insert(conns, LocalPlayer.Idled:Connect(miscAntiAFK))
 table.insert(conns, UIS.InputBegan:Connect(function(input)
     if Library.Unloaded then return end
     if UIS:GetFocusedTextBox() then return end
@@ -3088,6 +3425,21 @@ table.insert(conns, UIS.InputEnded:Connect(function(input)
         mbHoldingKey = false
     end
 end))
+table.insert(conns, UIS.InputBegan:Connect(function(input)
+    if Library.Unloaded then return end
+    if UIS:GetFocusedTextBox() then return end
+    if inputMatchesKey(input, trigBindKeyName()) then
+        trigHoldingKey = true
+        if Cfg.TrigActivation == "Toggle key" then
+            trigToggledOn = not trigToggledOn
+        end
+    end
+end))
+table.insert(conns, UIS.InputEnded:Connect(function(input)
+    if inputMatchesKey(input, trigBindKeyName()) then
+        trigHoldingKey = false
+    end
+end))
 -- Direct mouse button fallbacks: games that lock the cursor / swallow UIS input
 -- still fire Mouse.Button1Down/Button2Down.
 table.insert(conns, mouse.Button1Down:Connect(function()
@@ -3096,10 +3448,15 @@ table.insert(conns, mouse.Button1Down:Connect(function()
     if k == "MB1" then holdingKey = true end
     local mk = mbBindKeyName()
     if mk == "MB1" then mbHoldingKey = true end
+    if trigBindKeyName() == "MB1" then
+        trigHoldingKey = true
+        if Cfg.TrigActivation == "Toggle key" then trigToggledOn = not trigToggledOn end
+    end
 end))
 table.insert(conns, mouse.Button1Up:Connect(function()
     if bindKeyName() == "MB1" then holdingKey = false end
     if mbBindKeyName() == "MB1" then mbHoldingKey = false end
+    if trigBindKeyName() == "MB1" then trigHoldingKey = false end
 end))
 table.insert(conns, mouse.Button2Down:Connect(function()
     if Library.Unloaded or UIS:GetFocusedTextBox() then return end
@@ -3107,10 +3464,15 @@ table.insert(conns, mouse.Button2Down:Connect(function()
     if k == "MB2" then holdingKey = true end
     local mk = mbBindKeyName()
     if mk == "MB2" then mbHoldingKey = true end
+    if trigBindKeyName() == "MB2" then
+        trigHoldingKey = true
+        if Cfg.TrigActivation == "Toggle key" then trigToggledOn = not trigToggledOn end
+    end
 end))
 table.insert(conns, mouse.Button2Up:Connect(function()
     if bindKeyName() == "MB2" then holdingKey = false end
     if mbBindKeyName() == "MB2" then mbHoldingKey = false end
+    if trigBindKeyName() == "MB2" then trigHoldingKey = false end
 end))
 table.insert(conns, Players.PlayerAdded:Connect(function(plr)
     bindPlayer(plr)
@@ -3158,6 +3520,14 @@ Library:OnUnload(function()
     mbClearBullets()
     mbVelCache = {}
     mbAimPos, mbAimPart, mbAimModel = nil, nil, nil
+    trigRayParams = nil
+    trigAcquiredAt = nil
+    trigLocked = nil
+    miscRestore()
+    if miscQualitySet then
+        Cfg.MiscPotato = false
+        miscPotatoApply()
+    end
     if mbFovDrawing then
         pcall(function() mbFovDrawing:Remove() end)
         mbFovDrawing = nil
